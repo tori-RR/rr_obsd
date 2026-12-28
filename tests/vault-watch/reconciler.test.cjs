@@ -525,3 +525,25 @@ test('a manual request upgrades a queued periodic scan instead of being lost to 
   assert.deepEqual(applied, ['note.md']);
   assert.equal(statuses.filter((status) => status.state === 'scanning').length, 1);
 });
+
+test('one inventory per event batch and bounded parent checks for unchanged siblings', async t => {
+  let lists = 0, stats = 0;
+  const paths = new Set();
+  const { root, engine, applied } = await fixture(t, {
+    getLoadedPaths() { lists++; return paths; },
+    fs: { readdir: fs.readdir, lstat(p) { stats++; return fs.lstat(p); } },
+  });
+  await fs.mkdir(path.join(root, 'a', 'b'), { recursive: true });
+  for (let i = 0; i < 32; i++) await fs.writeFile(path.join(root, 'a', 'b', i + '.md'), 'x');
+  await engine.start();
+  for (const p of applied) paths.add(p);
+  applied.length = stats = lists = 0;
+  await engine.rescan('safety');
+  assert.deepEqual(applied, []);
+  assert.ok(stats < 60, 'stable siblings should share ancestor checks');
+  lists = 0;
+  for (const p of paths) if (p.endsWith('.md')) engine.handleEvent({ type: 'update', path: p });
+  await engine.flush();
+  assert.equal(lists, 1);
+  assert.equal(applied.length, 32);
+});

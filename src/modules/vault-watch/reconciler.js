@@ -19,6 +19,15 @@ function defaultIgnorePath(relativePath) {
   return relativePath.split('/').some((segment) => segment.startsWith('.'));
 }
 
+// Find the outermost event in a path without comparing every pair of names.
+function coveringScope(relative, paths) {
+  for (let i = relative.indexOf('/'); i !== -1; i = relative.indexOf('/', i + 1)) {
+    const parent = relative.slice(0, i);
+    if (paths.has(parent)) return parent;
+  }
+  return relative;
+}
+
 function depth(value) {
   return value.split('/').length;
 }
@@ -290,11 +299,11 @@ class Reconciler {
     await this.fs.readdir(this.root, { withFileTypes: true });
   }
 
-  async _pathInfo(relative) {
+  async _pathInfo(relative, parentChecked = false) {
     const segments = relative.split('/');
     let stat;
     // lstat each ancestor: a junction or symlink must not escape this vault.
-    for (let count = 1; count <= segments.length; count += 1) {
+    for (let count = parentChecked ? segments.length : 1; count <= segments.length; count += 1) {
       try {
         stat = await this.fs.lstat(this._absolute(segments.slice(0, count).join('/')));
       } catch (error) {
@@ -363,11 +372,38 @@ class Reconciler {
     return snapshot;
   }
 
+  // Only skip stable files. Launch each bounded sibling batch immediately after
+  // validating its parent chain. Every actual apply still revalidates the full path.
+  async _unchanged(snapshot, loaded, epoch) {
+    const groups = new Map(), stable = new Set();
+    for (const [name, kind] of snapshot) {
+      if (kind !== 'file' || !loaded.has(name) || !this._observed.has(name)) continue;
+      const parent = name.substring(0, name.lastIndexOf('/'));
+      if (!groups.has(parent)) groups.set(parent, []);
+      groups.get(parent).push(name);
+    }
+    for (const [parent, names] of groups) {
+      for (let i = 0; i < names.length; i += 16) {
+        if (!this._active(epoch)) return stable;
+        if (parent && (await this._pathInfo(parent)).kind !== 'directory') break;
+        if (!this._active(epoch)) return stable;
+        const batch = names.slice(i, i + 16);
+        const results = await Promise.allSettled(batch.map(name => this._pathInfo(name, true)));
+        for (const [j, result] of results.entries()) {
+          if (result.status === 'rejected') throw result.reason;
+          if (result.value.signature && result.value.signature === this._observed.get(batch[j])) stable.add(batch[j]);
+        }
+      }
+    }
+    return stable;
+  }
+
   async _applySnapshot(snapshot, loaded, epoch, force = false) {
     // Remove children before missing parents; create parents before children.
     const missing = [...loaded].filter((relative) => !snapshot.has(relative))
       .sort((a, b) => depth(b) - depth(a) || a.localeCompare(b));
-    const present = [...snapshot.keys()].sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
+    const stable = force ? null : await this._unchanged(snapshot, loaded, epoch);
+    const present = [...snapshot.keys()].filter(name => !stable?.has(name)).sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
     for (const relative of missing) {
       if (!this._active(epoch)) return;
       // Guard each removal in case the connection failed during a long apply.
@@ -419,17 +455,19 @@ class Reconciler {
     await this._assertRoot();
     if (!this._active(epoch)) return false;
     // An ancestor event covers its whole subtree. Do not fold filename case.
-    const scopes = paths.filter((relative) => !paths.some((other) =>
-      other !== relative && relative.startsWith(`${other}/`)));
+    const candidates = new Set(paths);
+    const scopes = new Map();
+    for (const name of paths) {
+      if (coveringScope(name, candidates) === name) scopes.set(name, new Set());
+    }
+    for (const name of this._loadedPaths()) scopes.get(coveringScope(name, scopes))?.add(name);
     // Read every affected subtree before applying any of this batch. A denied
     // or disconnected subtree cannot produce a partial deletion plan.
     const plans = [];
-    for (const scope of scopes) {
+    for (const [scope, loaded] of scopes) {
       const snapshot = await this._snapshot(scope, epoch);
       if (!this._active(epoch)) return false;
       if (snapshot === null) continue;
-      const loaded = new Set([...this._loadedPaths()].filter((relative) =>
-        relative === scope || relative.startsWith(`${scope}/`)));
       // Deletion events should still reach the host if it did not expose the
       // old path in getLoadedPaths (for example an attachment cache entry).
       if (!snapshot.size) loaded.add(scope);

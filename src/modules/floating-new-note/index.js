@@ -11,6 +11,7 @@ class FloatingNewNoteModule {
     this.persist = persist;
     this.buttons = new Map();
     this.cleanup = new Map();
+    this.icons = new WeakMap();
     this.unloaded = false;
   }
 
@@ -120,7 +121,8 @@ class FloatingNewNoteModule {
     fab.style.setProperty("--fab-hover-scale", `${this.settings.debugHoverScale}`);
     fab.style.setProperty("--fab-active-scale", `${this.settings.debugActiveScale}`);
     const btn = fab.querySelector(".fab-btn");
-    if (btn && this.settings.icon) {
+    if (btn && this.settings.icon && this.icons.get(btn) !== this.settings.icon) {
+      this.icons.set(btn, this.settings.icon);
       setIcon(btn, this.settings.icon);
     }
   }

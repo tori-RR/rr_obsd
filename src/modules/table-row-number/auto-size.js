@@ -38,35 +38,54 @@ function computeWidth(settings, rowCount) {
   return em.toFixed(2) + "em";
 }
 
-function resizeAll(settings, root) {
-  if (typeof document === "undefined") return;
-  const scope = root || document;
-  const tables = scope.querySelectorAll(
-    ".markdown-preview-view table, .markdown-source-view.is-live-preview table"
-  );
-  tables.forEach((tbl) => {
-    const rows = tbl.querySelectorAll("tbody tr").length;
-    if (rows === 0) return;
-    tbl.style.setProperty("--trn-width", computeWidth(settings, rows));
-  });
+const TABLES = '.markdown-preview-view table, .markdown-source-view.is-live-preview table';
+
+function resizeTable(settings, table) {
+  const rows = Array.from(table.tBodies).reduce((sum, body) => sum + body.rows.length, 0);
+  const width = computeWidth(settings, rows);
+  if (table.style.getPropertyValue('--trn-width') !== width) table.style.setProperty('--trn-width', width);
+}
+
+function resizeAll(settings, root = document) {
+  root.querySelectorAll(TABLES).forEach(table => resizeTable(settings, table));
 }
 
 function startAutoSize(feature) {
-  if (typeof document === "undefined") return;
+  if (typeof document === 'undefined') return;
   resizeAll(feature.settings);
   const workspace = feature.host.app.workspace;
+  const pending = new Set();
+  let all = false;
   const active = () => feature.observer === observer && !feature.unloaded && feature.settings.enabled;
-  const debounced = () => {
+  const schedule = () => {
     if (!active() || feature.frame) return;
     feature.frame = requestAnimationFrame(() => {
       if (!active()) return;
       feature.frame = null;
-      resizeAll(feature.settings);
+      if (all) resizeAll(feature.settings);
+      else for (const table of pending) {
+        if (table.isConnected && table.matches(TABLES)) resizeTable(feature.settings, table);
+      }
+      pending.clear();
+      all = false;
     });
   };
-  const observer = feature.observer = new MutationObserver(debounced);
+  const observer = feature.observer = new MutationObserver(records => {
+    if (!active() || all) return;
+    for (const { target, addedNodes } of records) {
+      const table = target.closest?.(TABLES);
+      if (table) pending.add(table);
+      for (const node of addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches(TABLES)) pending.add(node);
+        else if (node.childElementCount) node.querySelectorAll(TABLES).forEach(t => pending.add(t));
+      }
+    }
+    if (pending.size) schedule();
+  });
   observer.observe(document.body, { childList: true, subtree: true });
-  feature.refs = ['layout-change', 'active-leaf-change', 'resize'].map(name => workspace.on(name, debounced));
+  const refresh = () => { all = true; schedule(); };
+  feature.refs = ['layout-change', 'active-leaf-change', 'resize'].map(name => workspace.on(name, refresh));
 }
 
 function stopAutoSize(feature) {

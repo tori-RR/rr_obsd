@@ -64,3 +64,26 @@ test('disabled tables do no work and unload cancels queued frames and saves', as
   assert.equal(styles, before);
   assert.equal(events.size, 0);
 });
+
+test('unrelated mutations do not rescan tables and repeated row edits avoid style writes', async () => {
+  let observe, next, scans = 0, writes = 0, width = '';
+  const table = { isConnected: true, matches: () => true, tBodies: [{ rows: { length: 4 } }],
+    querySelectorAll: () => ({ length: 4 }), style: {
+      getPropertyValue: () => width, setProperty(k, v) { writes++; width = v; },
+    } };
+  const document = { querySelectorAll() { scans++; return [table]; }, createElement: () => ({ remove() {} }), head: { appendChild() {} } };
+  const { TableRowNumberModule } = loadModule('table-row-number', { obsidian: {} }, {
+    document, MutationObserver: class { constructor(cb) { observe = cb; } observe() {} disconnect() {} },
+    requestAnimationFrame(cb) { next = cb; return 1; },
+  });
+  const host = { app: { workspace: { on() {} } }, addRibbonIcon() {}, addCommand() {} };
+  const feature = new TableRowNumberModule(host, { enabled: true, startFrom: 1, format: 'decimal' });
+  await feature.onload();
+  observe([{ target: {}, addedNodes: [] }]);
+  assert.equal(next, undefined);
+  observe([{ target: { closest: () => table }, addedNodes: [] }]);
+  next();
+  assert.equal(scans, 1);
+  assert.equal(writes, 1);
+  feature.onunload();
+});
