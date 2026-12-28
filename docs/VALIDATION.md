@@ -1,5 +1,27 @@
 # Validation
 
+## 0.6.1 — Windows batch inventory and startup (2026-12-28)
+
+Runtime `836a687`, compared with the packaged 0.6.0 from `ef0b650`. The unrelated AGENTS.md edit and older QA directory were excluded. Only isolated fixtures were used. Windows 1.16.2 Obsidian desktop (installer 1.13.7) loaded the actual bundles in a separate profile on TrueNAS SMB. The vault had 2,040 synthetic Markdown files initially 4 KiB each and 506 folders. The release uses a new short-lived PowerShell reader per scan and FILE_FULL_DIR_INFO, including change time and final path checks. The exploratory C prototype below used a persistent worker and different metadata.
+
+Run order A/C/C/A/A/C/C/A (A = 0.6.0, C = 0.6.1). Medians in milliseconds. Each block unloaded the plugin, changed the size of one already indexed file and loaded the next version. All eight pre-load lookups were stale. Startup timing begins at reconciliation. Wall timing begins at plugin load and ends at the first completed scan in an already open vault. Neither measures application launch. Scheduled timers were paused after startup. Windows client writes and the real adapter queue were used throughout.
+
+| Operation | Samples per version | 0.6.0 | 0.6.1 |
+| --- | ---: | ---: | ---: |
+| Startup reconciliation | 4 | 10988.5 | 1266.5 |
+| Plugin load through startup reconciliation | 4 | 11439.15 | 1661.3 |
+| Unchanged safety scan | 16 | 2786.1 | 984.4 |
+| 100 files, last write through scan completion | 4 | 3543.5 | 1667.3 |
+| Single write request through notification and index confirmation | 4 | 266.85 | 285.25 |
+
+Each C startup fixed the stale file and skipped 2,545 matches. A confirmed all 2,546. For the 100-file test the harness withheld watcher events from the reconciler, extended files in place with six concurrent writers and checked all indexed sizes after one safety pass. All 400 per version matched. The separate live event test restored notification handling and used a truncating write with 200 ms debounce. Ranges overlapped (244–351.9 vs 273.1–317.9 ms). No reliable live speedup or editor latency claim. Other test processes overlapped part of the comparison. Unchanged scans dropped from 4,004 JS lstat calls to zero, with 507 native directory walks and a root probe in C. This does not count SMB packets or helper CPU.
+
+One manual run per version confirmed all 2,546 entries (10338.6 vs 11184 ms). Both following safety scans skipped all entries. In additional C checks, a notification during inventory reached the adapter at 342 ms from scan start, before completion at 803 ms. A missing reader path triggered the standard fallback, confirmed in the settings DOM. Pausing during inventory invalidated the scan and restarting resumed batch mode.
+
+Windows `npm run check` passed 145/145 with no skips, including a multi-page native inventory and Junction checks. An earlier sandbox run failed the bridge and Junction tests and skipped one test. The first UI attempt inherited paused timers from measurement and timed out on active-note fallback. After restarting the module and verifying the timer, all nine isolated live checks passed, including editor input preservation, pause/unload, rename, deletion and note creation. No physical disconnect, NAS-local/Linux writes, production deployment or same-metadata content detection claim. Startup can miss edits that preserve size and mtime. Use forced reconciliation when needed.
+
+The verified package contains 16 files, including both PowerShell scripts. Bundle SHA-256 `9e64f74b5d7fdcbf84ad810719a59bf627589ef3317557c234fdd21a2ab566e7`. The temporary vault, profile and baseline copy were removed. Local raw measurements and test diagnostics were retained outside the package.
+
 ## NAS inventory prototypes on 0.6.0 (2026-12-28)
 
 The comparison used the reconciler and adapter from `ef0b650` in an isolated Obsidian 1.16.2 renderer on Windows. No runtime or package change. The existing AGENTS.md edit and unrelated QA directory were excluded. One TrueNAS SMB vault held 2,040 synthetic Markdown files (initially 4 KiB) under 20 groups and 486 subfolders with spaces and Chinese names. Initial counts matched the observed daily vault scale. Neither the directory distribution nor the note contents came from that vault.
