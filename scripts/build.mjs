@@ -1,5 +1,5 @@
 import { build, stop } from 'esbuild';
-import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 
 const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -40,5 +40,7 @@ try {
 } finally {
   stop();
 }
-await copyFile('src/modules/floating-new-note/styles.css', out + '/styles.css');
+const styles = await Promise.all(['src/modules/floating-new-note/styles.css', 'src/settings.css']
+  .map(file => readFile(file, 'utf8')));
+await writeFile(out + '/styles.css', styles.join('\n'));
 for (const file of files) await copyFile(file, out + '/' + file);

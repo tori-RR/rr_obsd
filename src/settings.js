@@ -50,19 +50,24 @@ class RRObsdSettingTab extends PluginSettingTab {
 
   display() {
     const { containerEl, plugin } = this;
-    const rerender = () => this.display();
+    const rerender = () => {
+      if (!plugin.vw.unloaded && containerEl.isConnected) this.display();
+    };
+    const expanded = new Set(Array.from(containerEl.querySelectorAll('details[data-rr-group][open]'),
+      item => item.dataset.rrGroup));
+    const top = containerEl.scrollTop;
+    plugin.vw.updatePanel = null;
     containerEl.empty();
-
-    containerEl.createEl('h2', { text: '表格行号 · Table Row Number' });
-    plugin.trn.renderSettings(containerEl, rerender);
-
-    containerEl.createEl('hr');
-    containerEl.createEl('h2', { text: '悬浮新建笔记 · Floating New Note' });
-    plugin.fnn.renderSettings(containerEl);
-
-    containerEl.createEl('hr');
-    containerEl.createEl('h2', { text: 'NAS 原生监听 · Vault Watch' });
-    plugin.vw.renderSettings(containerEl, rerender);
+    for (const [title, feature] of [['表格行号', plugin.trn], ['悬浮新建笔记', plugin.fnn], ['Vault Watch', plugin.vw]]) {
+      const section = containerEl.createEl('section', { cls: 'rr-settings-section' });
+      section.createEl('h2', { text: title });
+      feature.renderSettings(section, rerender);
+    }
+    for (const item of containerEl.querySelectorAll('details[data-rr-group]')) {
+      if (expanded.has(item.dataset.rrGroup)) item.open = true;
+    }
+    plugin.vw.updatePanel?.();
+    containerEl.scrollTop = top;
   }
 }
 

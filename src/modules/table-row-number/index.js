@@ -2,8 +2,7 @@
 
 const { Notice } = require('obsidian');
 const { FONT_PRESETS } = require('./fonts');
-const { applyStyle, removeStyle } = require('./styles');
-const { startAutoSize, stopAutoSize, resizeAll } = require('./auto-size');
+const { startAutoSize, stopAutoSize } = require('./auto-size');
 const { renderSettings } = require('./settings');
 
 class TableRowNumberModule {
@@ -27,7 +26,6 @@ class TableRowNumberModule {
 
   onunload() {
     this.unloaded = true;
-    removeStyle(this);
     stopAutoSize(this);
   }
 
@@ -61,10 +59,8 @@ class TableRowNumberModule {
 
   reapply() {
     if (this.unloaded) return;
-    applyStyle(this);
     if (!this.settings.enabled) stopAutoSize(this);
-    else if (!this.observer) startAutoSize(this);
-    else resizeAll(this.settings);
+    else startAutoSize(this);
   }
 
   renderSettings(containerEl) {

@@ -3,11 +3,7 @@
 const { resolveFontFamily } = require('./fonts');
 
 // Keep the dynamic stylesheet scoped to the enabled module.
-function applyStyle(feature) {
-  const { settings } = feature;
-  if (typeof document === "undefined") return;
-  removeStyle(feature);
-  if (!settings.enabled) return;
+function applyStyle(doc, settings, existing) {
 
   const offset = settings.startFrom - 1;
   const sepRaw = settings.separator || "";
@@ -20,7 +16,7 @@ function applyStyle(feature) {
   const fontSize = settings.fontSize || "1em";
   const fontWeight = settings.fontWeight || "600";
 
-  const style = document.createElement("style");
+  const style = existing || doc.createElement("style");
   style.id = "rr-table-row-number-style";
   style.textContent = `
 .markdown-preview-view table,
@@ -75,13 +71,9 @@ function applyStyle(feature) {
 }
 @keyframes rr-trn-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
 `;
-  document.head.appendChild(style);
-  feature.style = style;
+  // Obsidian mirrors head styles to pop-outs. Keep each dynamic rule local.
+  if (!existing) (doc.body || doc.head).appendChild(style);
+  return style;
 }
 
-function removeStyle(feature) {
-  feature.style?.remove();
-  feature.style = null;
-}
-
-module.exports = { applyStyle, removeStyle };
+module.exports = { applyStyle };

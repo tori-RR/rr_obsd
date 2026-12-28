@@ -30,24 +30,25 @@ const FONT_CANDIDATES = [
   "Nunito", "Quicksand", "Playfair Display", "Bebas Neue"
 ];
 
-async function detectSystemFonts() {
-  if (typeof window !== "undefined" && typeof window.queryLocalFonts === "function") {
+async function detectSystemFonts(doc) {
+  const win = doc.defaultView;
+  if (typeof win?.queryLocalFonts === "function") {
     try {
-      const fonts = await window.queryLocalFonts();
+      const fonts = await win.queryLocalFonts();
       const families = [...new Set(fonts.map((f) => f.family))];
       families.sort((a, b) => a.localeCompare(b, "zh-CN"));
       return { source: "queryLocalFonts", families };
     } catch (e) { console.warn("queryLocalFonts failed:", e); }
   }
-  const available = FONT_CANDIDATES.filter((f) => isFontInstalled(f));
+  const available = FONT_CANDIDATES.filter((f) => isFontInstalled(doc, f));
   available.sort((a, b) => a.localeCompare(b, "zh-CN"));
   return { source: "probe", families: available };
 }
 
-function isFontInstalled(family) {
+function isFontInstalled(doc, family) {
   const testString = "mmmmmmmmmmlliMMMMMMMMWWWWW中文测试0123";
   const fallback = "monospace";
-  const canvas = document.createElement("canvas");
+  const canvas = doc.createElement("canvas");
   const ctx = canvas.getContext("2d");
   ctx.font = `72px ${fallback}`;
   const fw = ctx.measureText(testString).width;

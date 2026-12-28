@@ -159,7 +159,7 @@ async function createHarness(t, { manifestDir, configDir = '.obsidian', stored =
   const persist = async () => { saved.push(JSON.parse(JSON.stringify(settings))); };
   const host = new FakeHost(app, manifest);
   const plugin = new VaultWatchModule(host, settings, persist);
-  const panel = { isConnected: true, open: false, createEl: () => ({}),
+  const panel = { isConnected: true, open: false, createEl: () => ({}), classList: { add() {} }, querySelector: () => ({}),
     ownerDocument: { defaultView: { navigator: { clipboard: { writeText: async text => clipboard.push(text) } } } } };
   const containerEl = { empty: () => controls.clear(), createEl: tag => tag === 'details' ? panel : {} };
   t.after(async () => {

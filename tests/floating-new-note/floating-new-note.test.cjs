@@ -95,6 +95,29 @@ test('same-level creation retains the active nested folder', async () => {
   assert.deepEqual(f.folders, []);
 });
 
+test('the clicked pop-out owns the destination and releases its button when closed', async () => {
+  const f = fixture({ existing: ['Other'] });
+  const win = { closed: false };
+  const popup = new Element();
+  popup.ownerDocument = { defaultView: win };
+  const leaf = { containerEl: popup, view: { file: { parent: { path: 'Other' } } },
+    openFile(file) { this.opened = file.path; } };
+  f.workspace.getLeavesOfType = () => [{ containerEl: f.container }, leaf];
+  await f.plugin.onload();
+  f.ready();
+  const button = popup.querySelector('.rr-fab-btn');
+  await button.click();
+  assert.equal(leaf.opened, 'Other/Untitled.md');
+  assert.deepEqual(f.opened, []);
+  win.closed = true;
+  f.callbacks.get('window-close')();
+  await button.click();
+  assert.equal(f.created.length, 1);
+  assert.equal(f.plugin.buttons.size, 1);
+  assert.equal(popup.children.length, 0);
+  f.plugin.onunload();
+});
+
 test('missing active note uses the configured fallback folder', async () => {
   const f = fixture({ active: null });
   await f.plugin.onload();
@@ -125,7 +148,7 @@ test('late layout-ready and workspace events cannot recreate buttons after unloa
   await loaded.plugin.onload();
   loaded.ready();
   const callbacks = [...loaded.callbacks.values()];
-  assert.equal(callbacks.length, 2);
+  assert.deepEqual([...loaded.callbacks.keys()], ['layout-change', 'resize', 'window-open', 'window-close']);
   loaded.plugin.onunload();
   assert.equal(loaded.callbacks.size, 0);
   for (const callback of callbacks) callback();

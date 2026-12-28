@@ -6,6 +6,7 @@
 | --- | --- |
 | `src/main.js` | Plugin lifecycle and module composition |
 | `src/settings.js` | Shared settings tab, loading and legacy migration |
+| `src/settings-group.js`, `src/settings.css` | Native disclosure groups and responsive settings layout |
 | `src/modules/table-row-number/` | Table numbering, styles and module-owned UI resources |
 | `src/modules/floating-new-note/` | New-note button, destination resolution and module-owned UI resources |
 | `src/modules/vault-watch/index.js` | Watcher lifecycle, commands and status |
@@ -25,6 +26,10 @@
 Each module owns its UI resources. When disabled, Vault Watch releases its helper and timers. The table and floating-button modules detach their observers and pane handlers. Commands remain available until plugin unload. Unload releases owned resources and must not remove another module's elements or leave a detached button capable of acting. Settings changes are applied locally, coalesced for 250 ms and saved serially. Closing settings or unloading flushes pending writes.
 
 Floating New Note resolves an active note's root parent as the vault root, without manufacturing an absolute path. When there is no active note, it uses the configured fallback directory. The fixed-directory mode follows the same root-path rules.
+
+The clicked Markdown pane supplies the preferred source file, including in a pop-out. Navigation during creation leaves the new file available from the notice. Each Markdown document owns a table stylesheet, observer, frame or hidden-window timeout and font listeners. Window closure or disable releases those resources and restores inline widths still owned by the module.
+
+The per-document measurement cache keeps 16 recent font and numbering combinations. For alphabetic and Roman counters it retains only the row positions where the maximum grew. Shorter tables use the previous maximum and longer ones measure just the missing suffix. Decimal counters cache up to 64 endpoint results per combination. Font loading and theme changes invalidate measurements.
 
 ## Notification transport
 

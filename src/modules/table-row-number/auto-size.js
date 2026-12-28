@@ -1,6 +1,7 @@
 'use strict';
 
-const { columnWidth, measuredWidth } = require('./labels');
+const { columnWidth, measuredWidth, resetWidths } = require('./labels');
+const { applyStyle } = require('./styles');
 
 const CHAR_WIDTH = {
   "decimal": 0.62, "lower-alpha": 0.55, "upper-alpha": 0.72,
@@ -33,42 +34,63 @@ function computeWidth(settings, rowCount) {
 }
 
 const TABLES = '.markdown-preview-view table, .markdown-source-view.is-live-preview table';
+const WIDTH = '--rr-trn-width';
+const ownedWidths = new WeakMap();
 
 function resizeTable(settings, table) {
   const rows = Array.from(table.tBodies).reduce((sum, body) => sum + body.rows.length, 0);
   const width = columnWidth(table, settings, rows) ?? computeWidth(settings, rows);
-  if (table.style.getPropertyValue('--rr-trn-width') !== width) table.style.setProperty('--rr-trn-width', width);
+  const style = table.style;
+  const previous = style.getPropertyValue(WIDTH);
+  if (previous === width) return;
+  let owned = ownedWidths.get(table);
+  if (!owned || previous !== owned.width) {
+    owned = { previous, priority: style.getPropertyPriority?.(WIDTH) };
+    ownedWidths.set(table, owned);
+  }
+  style.setProperty(WIDTH, width);
+  owned.width = width;
+}
+
+function restoreWidth(table) {
+  const owned = ownedWidths.get(table);
+  if (!owned) return;
+  ownedWidths.delete(table);
+  if (table.style.getPropertyValue(WIDTH) !== owned.width) return;
+  if (owned.previous) table.style.setProperty(WIDTH, owned.previous, owned.priority);
+  else table.style.removeProperty?.(WIDTH);
 }
 
 function resizeAll(settings, root = document) {
   root.querySelectorAll(TABLES).forEach(table => resizeTable(settings, table));
 }
 
-function startAutoSize(feature) {
-  if (typeof document === 'undefined') return;
-  resizeAll(feature.settings);
-  const workspace = feature.host.app.workspace;
+function observeDocument(feature, doc) {
+  const win = doc.defaultView || globalThis;
   const pending = new Set();
-  let all = false;
-  const active = () => feature.observer === observer && !feature.unloaded && feature.settings.enabled;
+  let all = false, frame = null, cancel, disposed = false;
+  const active = () => !disposed && !win.closed && !feature.unloaded && feature.settings.enabled;
+  const style = applyStyle(doc, feature.settings);
+  resizeAll(feature.settings, doc);
   const schedule = () => {
-    if (!active() || feature.frame) return;
+    if (!active() || frame !== null) return;
     // Electron can suspend animation frames for hidden or minimized vaults.
-    const hidden = document.hidden;
-    feature.cancelFrame = hidden ? clearTimeout : cancelAnimationFrame;
-    const enqueue = hidden ? callback => setTimeout(callback, 100) : requestAnimationFrame;
-    feature.frame = enqueue(() => {
+    const hidden = doc.hidden;
+    cancel = hidden ? id => win.clearTimeout(id) : id => win.cancelAnimationFrame(id);
+    const enqueue = hidden ? callback => win.setTimeout(callback, 100) : callback => win.requestAnimationFrame(callback);
+    frame = enqueue(() => {
       if (!active()) return;
-      feature.frame = null;
-      if (all) resizeAll(feature.settings);
+      frame = null;
+      if (all) resizeAll(feature.settings, doc);
       else for (const table of pending) {
-        if (table.isConnected && table.matches(TABLES)) resizeTable(feature.settings, table);
+        if (table.isConnected && (!table.ownerDocument || table.ownerDocument === doc) &&
+            table.matches(TABLES)) resizeTable(feature.settings, table);
       }
       pending.clear();
       all = false;
     });
   };
-  const observer = feature.observer = new MutationObserver(records => {
+  const observer = new win.MutationObserver(records => {
     if (!active() || all) return;
     for (const { target, addedNodes } of records) {
       const table = target.closest?.(TABLES);
@@ -81,16 +103,67 @@ function startAutoSize(feature) {
     }
     if (pending.size) schedule();
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(doc.body, { childList: true, subtree: true });
   const refresh = () => { all = true; schedule(); };
-  feature.refs = ['layout-change', 'active-leaf-change', 'resize'].map(name => workspace.on(name, refresh));
+  const invalidate = () => { resetWidths(doc); refresh(); };
+  doc.fonts?.addEventListener('loadingdone', invalidate);
+  doc.fonts?.addEventListener('loadingerror', invalidate);
+  return {
+    refresh, invalidate,
+    restyle() {
+      applyStyle(doc, feature.settings, style);
+      resizeAll(feature.settings, doc);
+    },
+    dispose() {
+      disposed = true;
+      observer.disconnect();
+      if (frame !== null) cancel(frame);
+      pending.clear();
+      doc.fonts?.removeEventListener('loadingdone', invalidate);
+      doc.fonts?.removeEventListener('loadingerror', invalidate);
+      resetWidths(doc);
+      doc.querySelectorAll(TABLES).forEach(restoreWidth);
+      style.remove();
+    },
+  };
+}
+
+function startAutoSize(feature) {
+  if (typeof document === 'undefined') return;
+  if (feature.documents) {
+    for (const state of feature.documents.values()) state.restyle();
+    return;
+  }
+  const workspace = feature.host.app.workspace;
+  const docs = feature.documents = new Map();
+  const sync = () => {
+    if (feature.documents !== docs || feature.unloaded || !feature.settings.enabled) return;
+    const open = new Set([document]);
+    for (const leaf of workspace.getLeavesOfType?.('markdown') || []) {
+      const doc = leaf.containerEl?.ownerDocument;
+      if (doc?.body && !doc.defaultView?.closed) open.add(doc);
+    }
+    for (const [doc, state] of docs) {
+      if (!open.has(doc)) { state.dispose(); docs.delete(doc); }
+    }
+    for (const doc of open) {
+      if (docs.has(doc)) docs.get(doc).refresh();
+      else docs.set(doc, observeDocument(feature, doc));
+    }
+  };
+  feature.refs = ['layout-change', 'active-leaf-change', 'window-open', 'window-close']
+    .map(name => workspace.on(name, sync));
+  feature.refs.push(workspace.on('resize', () => { for (const state of docs.values()) state.refresh(); }));
+  feature.refs.push(workspace.on('css-change', () => { for (const state of docs.values()) state.invalidate(); }));
+  sync();
 }
 
 function stopAutoSize(feature) {
-  feature.observer?.disconnect();
-  feature.observer = null;
-  if (feature.frame) feature.cancelFrame(feature.frame);
-  feature.frame = null;
+  if (feature.documents) {
+    for (const state of feature.documents.values()) state.dispose();
+    feature.documents.clear();
+    feature.documents = null;
+  }
   for (const ref of feature.refs || []) feature.host.app.workspace.offref?.(ref);
   feature.refs = [];
 }

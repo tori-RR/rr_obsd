@@ -33,7 +33,7 @@ npm run package
 | `tests/` | 各模块测试、公共测试工具和集成测试 |
 | `scripts/` | 检查、构建、打包和手动启动的界面验收 |
 
-每个模块从 `index.js` 加载，在 `settings.js` 中定义默认设置和界面。悬浮按钮的静态样式随构建复制到安装目录的 `styles.css`。表格行号的样式由 `styles.js` 根据设置动态生成。
+每个模块从 `index.js` 加载，在 `settings.js` 中定义默认设置和界面。构建时将悬浮按钮的静态样式和 `src/settings.css` 合并到安装目录的 `styles.css`。表格行号的样式由 `styles.js` 根据设置在各笔记窗口生成。
 
 ## 验证
 

@@ -4,6 +4,132 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { computeWidth } = require('../../src/modules/table-row-number/auto-size');
 const { loadModule } = require('../helpers/load-module.cjs');
+const { columnWidth, measuredWidth, resetWidths } = require('../../src/modules/table-row-number/labels');
+
+function measurementFixture() {
+  const style = { fontStyle: 'normal', fontWeight: '600', fontSize: '10px', fontFamily: 'serif', paddingRight: '4px' };
+  const measured = [];
+  const width = text => Array.from(text, c => c === 'I' ? 2 : c === 'W' ? 14 : 6).reduce((a, b) => a + b, 0);
+  const ctx = { measureText(text) { measured.push(text); return { width: width(text) }; } };
+  const doc = { defaultView: { getComputedStyle: () => style }, createElement: () => ({ getContext: () => ctx }) };
+  const table = { ownerDocument: doc, tBodies: [{ rows: [{ cells: [{}] }] }] };
+  return { doc, table, measured, style, width };
+}
+
+test('growing and shrinking tables reuse exact maxima, including Roman fallback and alphabetic wrap', () => {
+  for (const [format, startFrom] of [['upper-roman', 3780], ['lower-alpha', 1], ['upper-alpha', 26]]) {
+    const { table, measured, width } = measurementFixture();
+    const settings = { format, startFrom, separator: ') ' };
+    for (const n of [1, 25, 1000, 1001, 108, 2, 999, 1002]) {
+      const expected = measuredWidth(settings, n, width) + 10 + 'px';
+      assert.equal(columnWidth(table, settings, n), expected);
+    }
+    assert.equal(measured.length, 1002);
+  }
+});
+
+test('font, suffix, offset and document changes isolate measurements and limit retained styles', () => {
+  const a = measurementFixture(), b = measurementFixture();
+  const s = { format: 'upper-alpha', startFrom: 1, separator: '.' };
+  const width = columnWidth(a.table, s, 3);
+  columnWidth(b.table, s, 3);
+  assert.equal(b.measured.length, 3);
+  a.style.paddingRight = '8px';
+  assert.equal(parseInt(columnWidth(a.table, s, 3)), parseInt(width) + 4);
+  assert.equal(a.measured.length, 3);
+  a.style.fontWeight = '700';
+  columnWidth(a.table, s, 3);
+  columnWidth(a.table, { ...s, separator: '!' }, 3);
+  columnWidth(a.table, { ...s, startFrom: 2 }, 3);
+  assert.equal(a.measured.length, 12);
+  resetWidths(a.doc);
+  columnWidth(a.table, s, 3);
+  columnWidth(b.table, s, 3);
+  assert.equal(a.measured.length, 15);
+  assert.equal(b.measured.length, 3);
+  for (let i = 0; i < 16; i++) columnWidth(a.table, { ...s, separator: String(i) }, 1);
+  columnWidth(a.table, s, 3);
+  assert.equal(a.measured.length, 34);
+});
+
+test('decimal measurements are reused across interleaved tables with different lengths', () => {
+  const { table, measured } = measurementFixture();
+  for (const rows of [2, 3000, 2, 3000]) columnWidth(table, { startFrom: 1, format: 'decimal' }, rows);
+  assert.deepEqual(measured, ['1', '2', '1', '3000']);
+});
+
+test('disable restores earlier inline widths without touching later third-party changes', async () => {
+  const tables = ['', '7em', '4px'].map(initial => {
+    let width = initial;
+    return { tBodies: [{ rows: { length: 2 } }], style: {
+      getPropertyValue: () => width, setProperty(k, value) { width = value; }, removeProperty() { width = ''; },
+    } };
+  });
+  const document = { querySelectorAll: () => tables, createElement: () => ({ remove() {} }), head: { appendChild() {} } };
+  const { TableRowNumberModule } = loadModule('table-row-number', { obsidian: {} }, {
+    document, MutationObserver: class { observe() {} disconnect() {} },
+  });
+  const host = { app: { workspace: { on() {} } }, addCommand() {}, addRibbonIcon() {} };
+  const feature = new TableRowNumberModule(host, { enabled: true, startFrom: 1, format: 'decimal' });
+  await feature.onload();
+  feature.settings.fontSize = '2em';
+  feature.reapply();
+  tables[2].style.setProperty('--rr-trn-width', '17px');
+  feature.settings.enabled = false;
+  feature.reapply();
+  assert.deepEqual(tables.map(table => table.style.getPropertyValue('--rr-trn-width')), ['', '7em', '17px']);
+});
+
+test('pop-outs own their observers, font invalidation, frame cancellation and styles', async () => {
+  function makeWindow() {
+    const row = measurementFixture(), doc = row.doc;
+    const listeners = new Map(), frames = new Map(), styles = new Set();
+    let next = 0, observing = 0;
+    row.table.style = { getPropertyValue() {}, setProperty() {} };
+    doc.querySelectorAll = () => [row.table];
+    doc.body = { appendChild: style => styles.add(style) };
+    const canvas = doc.createElement;
+    doc.createElement = tag => tag === 'style' ? { remove() { styles.delete(this); } } : canvas();
+    doc.fonts = { addEventListener: (k, cb) => listeners.set(k, cb), removeEventListener: k => listeners.delete(k) };
+    Object.assign(doc.defaultView, {
+      MutationObserver: class { observe() { observing++; } disconnect() { observing--; } },
+      requestAnimationFrame(cb) { frames.set(++next, cb); return next; },
+      cancelAnimationFrame(id) { frames.delete(id); },
+    });
+    return { ...row, frames, styles, listeners, observing: () => observing,
+      run() { for (const cb of frames.values()) cb(); frames.clear(); } };
+  }
+  const main = makeWindow(), popup = makeWindow(), events = new Map();
+  const leaf = { containerEl: { ownerDocument: popup.doc } };
+  const workspace = { getLeavesOfType: () => [leaf],
+    on(name, cb) { events.set(name, cb); return name; }, offref(name) { events.delete(name); } };
+  const { TableRowNumberModule } = loadModule('table-row-number', { obsidian: {} }, { document: main.doc });
+  const feature = new TableRowNumberModule({ app: { workspace }, addCommand() {}, addRibbonIcon() {} },
+    { enabled: true, startFrom: 1, format: 'upper-alpha' });
+  await feature.onload();
+  events.get('layout-change')();
+  events.get('window-open')();
+  assert.equal(popup.observing(), 1);
+  assert.equal(popup.styles.size, 1);
+  popup.listeners.get('loadingdone')();
+  popup.run();
+  main.run();
+  assert.equal(popup.measured.length, 2);
+  assert.equal(main.measured.length, 1);
+  events.get('css-change')();
+  const late = [...popup.frames.values()][0];
+  popup.doc.defaultView.closed = true;
+  events.get('window-close')();
+  late();
+  main.run();
+  assert.equal(main.measured.length, 2);
+  assert.equal(popup.measured.length, 2);
+  assert.equal(popup.styles.size + popup.frames.size + popup.listeners.size + popup.observing(), 0);
+  const stale = events.get('layout-change');
+  feature.onunload();
+  stale();
+  assert.equal(main.styles.size + main.frames.size + main.listeners.size + main.observing() + events.size, 0);
+});
 
 test('fallback widths include the longest decimal, alphabetic and Roman label', () => {
   const base = { separator: '. ', startFrom: 1, fontSize: '1em' };

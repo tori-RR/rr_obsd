@@ -1,5 +1,15 @@
 # Validation
 
+## 0.5.1 — settings, measurement and pop-outs (2026-12-28)
+
+Windows, Node.js 26.13.1, base `b3e5889` plus this commit's changes. Unrelated AGENTS.md edits, historical test files and disposable vaults were excluded. Tested main.js SHA-256 `4c8b834a53abd78b99e337a2d77909f20f719ad846b7b273f20f9cf5272b53b5`.
+
+- `npm run check` passed 129/129 with no skips, including actual Windows helper and Junction checks. The installation ZIP contains 15 files, including the combined stylesheet and native helper.
+- In an isolated Obsidian 1.16.2 profile, all seven settings groups retained expanded state on redraw. The three sections had no horizontal overflow at 603 and 340 px. Icon search, offset numbering, button size and live diagnostics were checked in the detached settings document.
+- A main preview and a separate Markdown window each had one stylesheet and one button. The two windows reflected the same upper Roman numbering (3888, 190 px) and 68 px buttons. Disabling removed both sheets and the inline widths. Re-enabling restored them. Creating from a background pop-out used its own folder and left the main note intact. An external local write appeared in the pop-out editor and rendered DOM. Closing the pop-out released its resources. Unloading with both windows open left no owned styles or buttons.
+- With a deterministic text-width stub, growing a 3,000-row table by 100 individual rows took 305,050 additional label measurements at the baseline and 100 in this build for both upper Roman and lower alphabetic formats. All 106 width samples per format matched, including shrink and regrowth. Decimal growth retained 200 measurements. In the actual preview, appending one row measured one new Roman label and removing it measured none. These are call counts, not UI timing estimates.
+- The scoped local acceptance script passed 9/9, including a controlled stale-view fallback. The first disposable setup had an incorrect plugin folder and did not load the plugin. The checks used a fresh correctly structured vault. This stage did not repeat the SMB benchmark or deploy to a personal vault.
+
 ## 0.5.0 — TrueNAS SMB and Windows (2026-12-28)
 
 Compared 0.4.2 at `313f239` with the working changes in this 0.5.0 commit. Excluded unrelated AGENTS.md edits and test files. The tested 0.5.0 main.js SHA-256 was `cde3eb9a3cedf0743b5beb09d76c38d921f7dfae6157d01d4bf0e7d1f17a740c`. Windows host tests with Node.js 26.13.1 passed 123/123, including PowerShell and Junction checks. The ZIP contains 15 files including the native helper.

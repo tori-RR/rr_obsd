@@ -28,7 +28,8 @@ class FloatingNewNoteModule {
       this.removeAll();
       return;
     }
-    this.refs ??= ['layout-change', 'resize'].map(name => workspace.on(name, () => this.injectAll()));
+    this.refs ??= ['layout-change', 'resize', 'window-open', 'window-close']
+      .map(name => workspace.on(name, () => this.injectAll()));
     this.injectAll();
   }
 
@@ -51,7 +52,8 @@ class FloatingNewNoteModule {
       this.removeAll();
       return;
     }
-    const leaves = this.host.app.workspace.getLeavesOfType("markdown");
+    const leaves = this.host.app.workspace.getLeavesOfType("markdown")
+      .filter(leaf => !leaf.containerEl?.ownerDocument?.defaultView?.closed);
     const containers = new Set(leaves.map((leaf) => leaf.containerEl).filter(Boolean));
     for (const container of this.buttons.keys()) {
       if (!containers.has(container)) {
@@ -64,25 +66,25 @@ class FloatingNewNoteModule {
       if (this.buttons.get(container)?.parentElement === container) {
         continue;
       }
-      this.inject(container);
+      this.inject(container, leaf);
     }
   }
 
-  inject(container) {
+  inject(container, leaf) {
     if (this.unloaded || !this.settings.enabled) return;
     this.detach(container);
     const fab = container.createDiv({ cls: "rr-fab-container" });
     this.buttons.set(container, fab);
     const btn = fab.createDiv({ cls: "rr-fab-btn" });
     const current = () => !this.unloaded && this.settings.enabled && this.buttons.get(container) === fab &&
-      fab.parentElement === container && container.isConnected !== false;
+      fab.parentElement === container && container.isConnected !== false && !container.ownerDocument?.defaultView?.closed;
     let creating = false;
     const click = async e => {
       e.preventDefault();
       e.stopPropagation();
       if (creating || !current()) return;
       creating = true;
-      try { await createNote(this.host.app, this.settings, current); }
+      try { await createNote(this.host.app, this.settings, current, leaf); }
       finally { creating = false; }
     };
     // The zone is transparent to mouse input. Observe pointer motion on the pane.

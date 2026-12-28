@@ -2,6 +2,7 @@
 
 const { Notice, Setting } = require('obsidian');
 const { FONT_PRESETS, detectSystemFonts } = require('./fonts');
+const { group } = require('../../settings-group');
 
 const DEFAULTS = {
   enabled: true,
@@ -18,11 +19,9 @@ function renderSettings(feature, containerEl) {
   const { settings } = feature;
   const save = () => feature.persist();
 
-  containerEl.createEl("h3", { text: "基础" });
-
   new Setting(containerEl)
     .setName("启用行号")
-    .setDesc("开启后，所有表格自动显示行号（宽度自动适配位数与字体缩放）")
+    .setDesc("在阅读视图和实时预览中显示，自动适配列宽。")
     .addToggle((t) =>
       t.setValue(settings.enabled).onChange(async (v) => {
         settings.enabled = v;
@@ -32,9 +31,10 @@ function renderSettings(feature, containerEl) {
       })
     );
 
-  new Setting(containerEl)
+  const numbering = group(containerEl, 'numbering', '编号格式与起始值');
+  new Setting(numbering)
     .setName("起始序号")
-    .setDesc("行号从几开始（默认 1）")
+    .setDesc("默认从 1 开始。")
     .addText((t) =>
       t.setValue(String(settings.startFrom)).onChange(async (v) => {
         const n = parseInt(v, 10);
@@ -46,9 +46,8 @@ function renderSettings(feature, containerEl) {
       })
     );
 
-  new Setting(containerEl)
+  new Setting(numbering)
     .setName("序号格式")
-    .setDesc("数字、字母或罗马数字")
     .addDropdown((d) => {
       d.addOption("decimal", "1, 2, 3 ...")
         .addOption("lower-alpha", "a, b, c ...")
@@ -63,9 +62,9 @@ function renderSettings(feature, containerEl) {
         });
     });
 
-  new Setting(containerEl)
+  new Setting(numbering)
     .setName("序号后缀")
-    .setDesc("序号后面的分隔符（如 . 或 ) 或空格）")
+    .setDesc("可输入标点或空格，留空则只显示序号。")
     .addText((t) =>
       t.setValue(settings.separator).onChange(async (v) => {
         settings.separator = v;
@@ -74,11 +73,10 @@ function renderSettings(feature, containerEl) {
       })
     );
 
-  containerEl.createEl("h3", { text: "字体样式" });
+  const fonts = group(containerEl, 'fonts', '行号字体与字号');
 
-  new Setting(containerEl)
-    .setName("字体族预设")
-    .setDesc("选择序号使用的字体分类；若下方自定义字体非空则以自定义为准")
+  new Setting(fonts)
+    .setName("字体预设")
     .addDropdown((d) => {
       Object.entries(FONT_PRESETS).forEach(([k, v]) => d.addOption(k, v.label));
       d.setValue(settings.fontFamilyPreset)
@@ -89,12 +87,11 @@ function renderSettings(feature, containerEl) {
         });
     });
 
-  // === 合并：自定义字体（带 datalist 自动补全 + refresh 图标） ===
-  buildCustomFontRow(feature, containerEl);
+  buildCustomFontRow(feature, fonts);
 
-  new Setting(containerEl)
+  new Setting(fonts)
     .setName("字号")
-    .setDesc("相对单元格文字，例：1em / 1.1em / 14px")
+    .setDesc("支持相对字号和像素，如 1.1em 或 14px。")
     .addText((t) =>
       t.setValue(settings.fontSize).onChange(async (v) => {
         settings.fontSize = v.trim() || "1em";
@@ -103,9 +100,9 @@ function renderSettings(feature, containerEl) {
       })
     );
 
-  new Setting(containerEl)
+  new Setting(fonts)
     .setName("字重")
-    .setDesc("100 最细 → 900 最粗（默认 600 半粗）")
+    .setDesc("数值越大越粗，默认 600。")
     .addSlider((sl) => {
       sl.setLimits(100, 900, 100)
         .setValue(parseInt(settings.fontWeight, 10) || 600)
@@ -128,7 +125,7 @@ function buildCustomFontRow(feature, containerEl) {
 
   const setting = new Setting(containerEl)
     .setName("自定义字体")
-    .setDesc("输入字体名即时搜索（点击右侧 ↻ 加载系统字体列表）；留空则使用上方预设");
+    .setDesc("点击刷新加载系统字体。留空时使用预设。");
 
   setting.addText((t) => {
     t.setPlaceholder("输入字体名，如 Cascadia Code")
@@ -138,7 +135,6 @@ function buildCustomFontRow(feature, containerEl) {
         await feature.persist();
         feature.reapply();
       });
-    t.inputEl.style.minWidth = "260px";
     t.inputEl.setAttribute("list", datalistId);
     // 自动补全属性
     t.inputEl.setAttribute("autocomplete", "off");
@@ -153,7 +149,7 @@ function buildCustomFontRow(feature, containerEl) {
         const iconEl = btn.extraSettingsEl;
         iconEl.classList.add("is-loading");
         try {
-          const result = await detectSystemFonts();
+          const result = await detectSystemFonts(datalist.ownerDocument);
           if (feature.unloaded || !datalist.isConnected) return;
           feature._fontsCache = result;
           populateDatalist(datalist, result.families);
