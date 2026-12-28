@@ -9,6 +9,7 @@ const { createApplyPath } = require('./obsidian-adapter');
 const { EditorRefresh } = require('./editor-refresh');
 const { DEFAULTS, LABELS, renderSettings } = require('./settings');
 const { stopTimers, startTimers } = require('./scheduler');
+const { safeCode } = require('./diagnostics');
 
 class VaultWatchModule {
   constructor(host, settings, persist) {
@@ -29,16 +30,12 @@ class VaultWatchModule {
     if (this.settings.safetyScanSeconds > 0) this.settings.safetyScanSeconds = Math.max(30, this.settings.safetyScanSeconds);
     this.status = 'stopped';
     this.lifecycle = 0;
-    this.changeCount = 0;
+    this.resetStats();
     this.statusEl = this.host.addStatusBarItem();
     this.statusEl.title = 'Vault Watch：Windows 原生文件通知';
     this.host.addCommand({ id: 'reconcile-now', name: '核对外部文件变化', callback: () => this.reconcileNow() });
     this.host.addCommand({ id: 'restart-watcher', name: '重启原生监听', callback: () => void this.restart() });
-    this.host.addCommand({ id: 'toggle-watcher', name: '启用／暂停原生监听', callback: async () => {
-      this.settings.enabled = !this.settings.enabled;
-      await this.persist();
-      await this.restart();
-    }});
+    this.host.addCommand({ id: 'toggle-watcher', name: '启用／暂停原生监听', callback: () => this.toggle() });
     this.host.app.workspace.onLayoutReady(() => { if (!this.unloaded) void this.restart(); });
     if (typeof this.host.app.workspace.on === 'function' && typeof this.host.registerEvent === 'function') {
       this.host.registerEvent(this.host.app.workspace.on('editor-change', editor => this.editorRefresh?.markEdited(editor)));
@@ -46,6 +43,19 @@ class VaultWatchModule {
       this.host.registerEvent(this.host.app.workspace.on('active-leaf-change', () => { void this.editorRefresh?.refreshActive(); }));
     }
     this.renderStatus();
+  }
+
+  resetStats() {
+    this.changeCount = this.conflictCount = 0;
+    this.lastEventAt = this.lastConflictAt = this.lastIssue = null;
+    this.lastErrorCode = '';
+  }
+
+  async toggle() {
+    if (this.unloaded) return;
+    this.settings.enabled = !this.settings.enabled;
+    await this.persist();
+    if (!this.unloaded) await this.restart();
   }
 
   async reconcileNow() {
@@ -65,6 +75,7 @@ class VaultWatchModule {
   }
 
   async restart() {
+    if (this.unloaded) return;
     const lifecycle = ++this.lifecycle;
     this.online = false;
     this.stopTimers();
@@ -76,6 +87,7 @@ class VaultWatchModule {
     this.bridge = null;
     if (previous) await previous.stop();
     if (lifecycle !== this.lifecycle || this.unloaded) return;
+    this.resetStats();
     if (!this.settings.enabled) return this.setStatus('stopped');
     if (process.platform !== 'win32') return this.setStatus('unsupported');
     const adapter = this.host.app.vault.adapter;
@@ -87,13 +99,16 @@ class VaultWatchModule {
     const isCurrent = () => !this.unloaded && lifecycle === this.lifecycle;
     const refresh = new EditorRefresh({ app: this.host.app, isCurrent, normalizePath,
       onConflict: () => {
+        if (!isCurrent()) return;
+        this.conflictCount++;
+        this.updatePanel?.();
         const now = Date.now();
         if (!this.lastConflictAt || now - this.lastConflictAt > 30000) {
           this.lastConflictAt = now;
           new Notice('Vault Watch：检测到本地编辑与磁盘内容不同，已保留你的输入。');
         }
       },
-      onError: info => { if (isCurrent()) this.lastErrorCode = info.code; }
+      onError: info => { if (isCurrent()) this.recordIssue(info.code); }
     });
     this.editorRefresh = refresh;
     let engineStarted = false;
@@ -129,7 +144,9 @@ class VaultWatchModule {
           else afterScan(engine.setOnline(true));
           break;
         case 'change':
-          engine.handleEvent({ type: message.kind, path: message.path, oldPath: message.oldPath });
+          if (engine.handleEvent({ type: message.kind, path: message.path, oldPath: message.oldPath })) {
+            this.lastEventAt = Date.now();
+          }
           if (message.kind === 'update') refresh.request(message.path);
           break;
         case 'offline':
@@ -155,17 +172,25 @@ class VaultWatchModule {
           break;
       }
     });
-    bridge.on('diagnostic', detail => { if (isCurrent()) this.lastErrorCode = detail.code; });
+    bridge.on('diagnostic', detail => { if (isCurrent()) this.recordIssue(detail.code); });
     try { await bridge.start(); } catch { if (isCurrent()) this.fail(); }
+  }
+
+  recordIssue(code) {
+    this.lastErrorCode = safeCode(code);
+    this.lastIssue = { code: this.lastErrorCode, at: Date.now() };
+    this.updatePanel?.();
   }
 
   setStatus(state, code = '') {
     this.status = state;
-    if (code || ['watching', 'starting', 'stopped'].includes(state)) this.lastErrorCode = code;
+    if (code) this.recordIssue(code);
+    else if (['watching', 'starting', 'stopped'].includes(state)) this.lastErrorCode = '';
     this.renderStatus();
   }
 
   renderStatus() {
+    this.updatePanel?.();
     if (!this.statusEl) return;
     this.statusEl.textContent = `Vault Watch · ${LABELS[this.status] || this.status}`;
     this.statusEl.style.display = this.settings.showStatus ? '' : 'none';
@@ -179,6 +204,7 @@ class VaultWatchModule {
 
   onunload() {
     this.unloaded = true;
+    this.updatePanel = null;
     ++this.lifecycle;
     this.online = false;
     this.stopTimers();

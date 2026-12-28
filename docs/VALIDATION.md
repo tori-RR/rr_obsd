@@ -1,5 +1,14 @@
 # Validation
 
+## 0.4.2 diagnostics checks (2026-12-28)
+
+Windows, Node.js 26.13.1, base `035f483` plus the 0.4.2 changes in this commit. The unrelated AGENTS.md edits and disposable test harness were excluded. Tested main.js SHA-256 `f12a3356ccdd31433feae123eb2ab5c2f490f4381c9a7c7cb0410fb04206e7cb`.
+
+- `npm run check` passed 116 tests with no skips, including real helper processes, Junction checks, counter updates, retry exhaustion, redaction, stale controls and clipboard failure.
+- In Obsidian 1.16.2 on an isolated local vault, a controlled index failure and retry, slow creation during navigation and settings retry passed. The actual settings window displayed the collapsed summary, expanded counters and live manual scan. Pause, resume and panel callback release passed. At 603 px panel width there was no horizontal overflow.
+- An early run timed out waiting for a notification during initial setup. A second run looked for the settings panel in the main window. The passing rerun started after layout and inspected the plugin tab in its own settings window. The copy button sent its expected redacted payload to an intercepted clipboard method. The OS clipboard was not exercised.
+- The ZIP contains 15 files including the native helper. No deployment, live NAS outage, NAS-side writer, hardware IME or concurrent multi-client acceptance was attempted.
+
 ## 0.4.1 reliability checks (2026-12-28)
 
 Windows, Node.js 26.13.1, base `ab63114` plus the 0.4.1 changes in this commit. The unrelated AGENTS.md edits and disposable test harness were excluded. Tested main.js SHA-256 `a70f6512d80d62e5502e31a22f68dde4ca812ddcff083888229201b42c0a0dc6`.

@@ -44,6 +44,7 @@ class RRObsdSettingTab extends PluginSettingTab {
   }
 
   hide() {
+    this.plugin.vw.updatePanel = null;
     void this.plugin.writer?.flush();
   }
 

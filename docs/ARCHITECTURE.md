@@ -9,6 +9,7 @@
 | `src/modules/table-row-number/` | Table numbering, styles and module-owned UI resources |
 | `src/modules/floating-new-note/` | New-note button, destination resolution and module-owned UI resources |
 | `src/modules/vault-watch/index.js` | Watcher lifecycle, commands and status |
+| `src/modules/vault-watch/diagnostics.js` | In-memory status summary and allowlisted error codes for the settings panel and clipboard |
 | `src/modules/vault-watch/scheduler.js` | Active-note and full-scan timers |
 | `src/modules/*/settings.js` | Feature defaults and settings controls |
 | `src/modules/vault-watch/native-bridge.js` | Hidden child process, bounded JSON stream, heartbeat and retry |
@@ -56,6 +57,8 @@ File events are debounced into one work queue. Each batch partitions one invento
 The periodic safety scan defaults to **180 seconds after the previous scheduled scan finishes**. Its interval is configurable, and zero disables it. It enumerates the vault but applies only entries whose metadata changed, are absent, or are missing from the loaded index. This avoids repeatedly sending unchanged files through the host adapter. Metadata comparison is an optimization, not content hashing: a change that preserves compared metadata can require an event or a forced manual scan.
 
 At most one full scan is in flight and one follow-up request is retained. Concurrent requests are coalesced; a forced manual/recovery request cannot be weakened into a metadata-only periodic request. A slow scan must not create an unbounded backlog.
+
+Unconfirmed paths share one retry timer with delays of 1, 3 and 10 seconds. Each attempt enters the same serialized queue and checks the root, path and lifecycle again. Exhausted paths keep the result partial until resolved or invalidated. Timing uses a monotonic clock from the start of enumeration through index application. The panel consumes existing status changes and releases its callback when hidden.
 
 A complete enumeration must succeed before its plan is applied. Missing entries are processed child-first and present entries parent-first. Root accessibility is checked before treating a path as absent. Permission errors, disconnects and partial traversal are not evidence of deletion. Disconnect, restart and unload invalidate the epoch, which is checked again inside each queued host operation.
 

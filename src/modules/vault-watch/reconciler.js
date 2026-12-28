@@ -69,6 +69,8 @@ class Reconciler {
     this._failed = new Map();
     this._retryTimer = null;
     this.lastScan = null;
+    this.lastSuccessfulScanAt = null;
+    this.retryCount = 0;
   }
 
   start() {
@@ -178,6 +180,7 @@ class Reconciler {
   }
 
   async _fullScan(epoch, reason, force = false) {
+    const started = performance.now();
     this._status({ state: 'scanning', reason });
     const snapshot = await this._snapshot(null, epoch);
     if (!snapshot || !this._active(epoch)) return false;
@@ -195,7 +198,8 @@ class Reconciler {
     for (const observed of this._observed.keys()) {
       if (!snapshot.has(observed)) this._observed.delete(observed);
     }
-    this.lastScan = counts;
+    this.lastScan = { ...counts, reason, finishedAt: Date.now(), durationMs: Math.round(performance.now() - started) };
+    if (!counts.failed) this.lastSuccessfulScanAt = this.lastScan.finishedAt;
     return this._result(reason);
   }
 
@@ -477,6 +481,12 @@ class Reconciler {
     return ok;
   }
 
+  retryStats() {
+    let pending = 0;
+    for (const item of this._failed.values()) if (Number.isFinite(item.due)) pending++;
+    return { pending, unresolved: this._failed.size, attempts: this.retryCount };
+  }
+
   // Share one timer across paths. Spend a retry even when the share cannot be
   // read, and keep exhausted failures visible until a later event/scan confirms them.
   _scheduleRetry(epoch) {
@@ -497,6 +507,7 @@ class Reconciler {
     const now = Date.now();
     const due = [...this._failed].filter(([, item]) => item.due <= now);
     if (!due.length) return false;
+    this.retryCount += due.length;
     try {
       await this._assertRoot();
       const counts = { confirmed: 0, failed: 0, skipped: 0 };
@@ -508,12 +519,12 @@ class Reconciler {
         if (!this._active(epoch)) return false;
         await this._apply(name, info, epoch, counts);
       }
-      return this._active(epoch) && this._result('index-retry');
     } finally {
       for (const [, item] of due) {
         item.due = Date.now() + (RETRY_DELAYS[++item.attempts] ?? Infinity);
       }
     }
+    return this._active(epoch) && this._result('index-retry');
   }
 
   _remember(relative, info) {

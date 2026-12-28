@@ -25,6 +25,7 @@ async function createHarness(t, { manifestDir, configDir = '.obsidian', stored =
   const notices = [];
   const saved = [];
   const controls = new Map();
+  const descriptions = new Map(), clipboard = [];
   const gates = [];
   let ready;
   let nextGate;
@@ -115,18 +116,18 @@ async function createHarness(t, { manifestDir, configDir = '.obsidian', stored =
   }
   class Setting {
     setName(name) { this.name = name; return this; }
-    setDesc() { return this; }
+    setDesc(text) { descriptions.set(this.name, text); return this; }
     control(configure) {
       const control = {
         setValue(value) { this.value = value; return this; },
         onChange(callback) { this.change = callback; return this; },
         setLimits() { return this; },
         setDynamicTooltip() { return this; },
-        setButtonText() { return this; },
+        setButtonText(text) { this.label = text; return this; },
         onClick(callback) { this.click = callback; return this; },
       };
       configure(control);
-      controls.set(this.name, control);
+      controls.set(control.label || this.name, control);
       return this;
     }
     addToggle(configure) { return this.control(configure); }
@@ -158,7 +159,9 @@ async function createHarness(t, { manifestDir, configDir = '.obsidian', stored =
   const persist = async () => { saved.push(JSON.parse(JSON.stringify(settings))); };
   const host = new FakeHost(app, manifest);
   const plugin = new VaultWatchModule(host, settings, persist);
-  const containerEl = { empty: () => controls.clear(), createEl: () => {} };
+  const panel = { isConnected: true, open: false, createEl: () => ({}),
+    ownerDocument: { defaultView: { navigator: { clipboard: { writeText: async text => clipboard.push(text) } } } } };
+  const containerEl = { empty: () => controls.clear(), createEl: tag => tag === 'details' ? panel : {} };
   t.after(async () => {
     plugin.onunload();
     for (const gate of gates) gate.release.resolve();
@@ -181,7 +184,7 @@ async function createHarness(t, { manifestDir, configDir = '.obsidian', stored =
     return gate;
   }
   return { root, plugin, host, app, adapter, disk, index, applied, bridges, notices, saved, controls,
-    put, rename, launch, ready: () => ready(), blockNextAdapterCall,
+    put, rename, launch, panel, clipboard, descriptions, ready: () => ready(), blockNextAdapterCall,
     displaySettings: () => plugin.renderSettings(containerEl) };
 }
 
@@ -341,6 +344,7 @@ test('manual partial result survives unrelated events and retries only the uncon
   await h.host.commands.get('reconcile-now').callback();
   assert.equal(h.plugin.status, 'partial');
   assert.match(h.notices.at(-1), /已确认 1，未确认 1，跳过 0/);
+  assert.deepEqual(h.plugin.reconciler.retryStats(), { unresolved: 1, pending: 1, attempts: 0 });
   assert.doesNotMatch(h.notices.at(-1), /核对完成/);
   bridge.emit('message', { type: 'change', kind: 'update', path: 'good.md' });
   await h.plugin.reconciler.flush();
@@ -356,6 +360,7 @@ test('manual partial result survives unrelated events and retries only the uncon
   assert.equal(h.index.get('bad.md').content, 'after');
   assert.equal(h.plugin.status, 'watching');
   assert.equal(h.plugin.lastErrorCode, '');
+  assert.deepEqual(h.plugin.reconciler.retryStats(), { unresolved: 0, pending: 0, attempts: 1 });
 });
 
 test('adapter exceptions retry three times, then wait for a successful manual recovery', async t => {
@@ -373,6 +378,7 @@ test('adapter exceptions retry three times, then wait for a successful manual re
     await Promise.resolve();
   }
   assert.equal(calls, 4);
+  assert.deepEqual(engine.retryStats(), { unresolved: 1, pending: 0, attempts: 3 });
   assert.equal(h.plugin.status, 'partial');
   h.adapter.reconcileFile = original;
   await h.host.commands.get('reconcile-now').callback();
@@ -397,4 +403,52 @@ test('disconnect cancels scheduled index retries and stale manual notices', asyn
   await h.plugin.reconciler.flush();
   assert.equal(calls, 1);
   assert.deepEqual(h.notices, []);
+});
+
+test('diagnostics show live counters, redact inputs and ignore obsolete controls', async t => {
+  const h = await createHarness(t);
+  const bridge = await h.launch();
+  const engine = h.plugin.reconciler;
+  assert.ok(engine.lastScan.durationMs >= 0);
+  assert.equal(engine.lastSuccessfulScanAt, engine.lastScan.finishedAt);
+  h.displaySettings();
+  assert.equal(h.descriptions.has('最近全库核对'), false);
+  h.panel.open = true;
+  h.panel.ontoggle();
+  assert.match(h.descriptions.get('最近全库核对'), /启动 · \d+ ms/);
+  h.put('confidential.md', 'secret text');
+  bridge.emit('message', { type: 'change', kind: 'create', path: 'confidential.md' });
+  await engine.flush();
+  h.plugin.editorRefresh.onConflict({ path: 'confidential.md' });
+  assert.equal(h.descriptions.get('本地编辑保护'), '1 次');
+  assert.notEqual(h.descriptions.get('最近文件事件'), '暂无');
+  assert.equal(h.descriptions.get('累计索引确认'), '1 次');
+  await h.controls.get('立即核对').click();
+  assert.match(h.descriptions.get('最近全库核对'), /手动/);
+  await engine.rescan('private-trigger');
+  bridge.emit('diagnostic', { code: 'confidential.md', message: 'secret text' });
+  const copy = h.controls.get('复制诊断信息');
+  await copy.click();
+  assert.doesNotMatch(h.clipboard[0], /confidential|secret|private-trigger|fixture-never/);
+  assert.match(h.clipboard[0], /UNKNOWN/);
+  await h.controls.get('暂停监听').click();
+  assert.equal(h.plugin.status, 'stopped');
+  await copy.click();
+  assert.equal(h.clipboard.length, 1);
+  const enable = h.controls.get('启用监听');
+  h.panel.isConnected = false;
+  await enable.click();
+  assert.equal(h.bridges.length, 1);
+});
+
+test('a partial scan preserves last successful time and copy failure is reported', async t => {
+  const h = await createHarness(t);
+  h.put('file.md', 'text');
+  h.adapter.reconcileFile = async () => {};
+  await h.launch();
+  assert.equal(h.plugin.reconciler.lastSuccessfulScanAt, null);
+  h.displaySettings();
+  h.panel.ownerDocument.defaultView.navigator.clipboard.writeText = async () => { throw Error('blocked'); };
+  await h.controls.get('复制诊断信息').click();
+  assert.match(h.notices.at(-1), /无法写入剪贴板/);
 });
