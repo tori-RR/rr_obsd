@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { Reconciler, normalizeRelativePath } = require('../src/vault-watch/reconciler');
+const { Reconciler, normalizeRelativePath } = require('../../src/modules/vault-watch/reconciler');
 
 function deferred() {
   let resolve;

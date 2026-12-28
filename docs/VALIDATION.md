@@ -1,6 +1,15 @@
 # Validation
 
-## Current revision: 0.3.0
+## Module reorganization (2026-12-28)
+
+The working tree used commit `6639de34a196939834795a498fca4f2e0ef7f0f1` plus the uncommitted module, test, packaging and documentation changes. The manifest remains at 0.3.0. The checks used an isolated copy on Windows with Node.js 26.13.1.
+
+- The first sandboxed run reported `HELPER_STDERR` and skipped the junction test. The normal Windows run of `npm run check` passed all 93 tests with zero skips, including two new table tests.
+- In a simulated host, the previous and reorganized bundles produced matching settings, command IDs, rendered control names and values, table styles and widths for defaults, legacy migration, disabled modules and custom settings.
+- `npm run package` produced a ZIP with 15 files under `rr_obsd/`, including seven Markdown guides in `docs/` and `native/watch.ps1`. The file list and contents were verified. The generated `main.js` SHA-256 was `1b78481ad218ecd66f813583037aaa359a3cf558c796358e5d23aa35230a24be`.
+- No deployment, live Obsidian UI acceptance or network share test was performed for this reorganization. The earlier UI results below apply to the earlier bundle.
+
+## Release validation for 0.3.0 (2026-09-08)
 
 Validated on 2026-09-08 using Windows, Node.js 26.6.0, Windows PowerShell 5.1, and Obsidian app/installer 1.13.7. The source was base commit `ae76100cc9aa3227be2c8831e69370033306d1c3` plus the uncommitted 0.3.0 repair; the base commit alone does not identify this build.
 

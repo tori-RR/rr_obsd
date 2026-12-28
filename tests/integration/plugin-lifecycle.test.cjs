@@ -2,13 +2,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs/promises');
 const path = require('node:path');
-const vm = require('node:vm');
+const { loadModule } = require('../helpers/load-module.cjs');
 const { EventEmitter } = require('node:events');
-const { Reconciler } = require('../src/vault-watch/reconciler');
-const { createApplyPath } = require('../src/vault-watch/obsidian-adapter');
-const { EditorRefresh } = require('../src/vault-watch/editor-refresh');
+const { Reconciler } = require('../../src/modules/vault-watch/reconciler');
+const { createApplyPath } = require('../../src/modules/vault-watch/obsidian-adapter');
+const { EditorRefresh } = require('../../src/modules/vault-watch/editor-refresh');
 
 function deferred() {
   let resolve;
@@ -142,29 +141,19 @@ async function createHarness(t, { manifestDir, configDir = '.obsidian', stored =
   const dependencies = {
     obsidian: { Plugin: class {}, PluginSettingTab: class {}, Setting, Notice, normalizePath: (value) => value.replace(/\\/g, '/').normalize('NFC') },
     'node:path': path,
-    '../vault-watch/native-bridge': { NativeBridge: StubBridge },
-    '../vault-watch/reconciler': { Reconciler: MemoryReconciler },
-    '../vault-watch/obsidian-adapter': { createApplyPath },
-    '../vault-watch/editor-refresh': { EditorRefresh },
+    './native-bridge': { NativeBridge: StubBridge },
+    './reconciler': { Reconciler: MemoryReconciler },
+    './obsidian-adapter': { createApplyPath },
+    './editor-refresh': { EditorRefresh },
   };
-  const loaded = { exports: {} };
-  const source = await fs.readFile(path.join(__dirname, '..', 'src', 'modules', 'vault-watch.js'), 'utf8');
-  vm.runInNewContext(source, {
-    module: loaded,
-    require(name) {
-      assert.ok(Object.hasOwn(dependencies, name), `Unexpected module dependency: ${name}`);
-      return dependencies[name];
-    },
-    process: { platform: 'win32' },
-    Date,
-    setTimeout,
-    clearTimeout,
-  }, { filename: 'src/modules/vault-watch.js' });
+  const { VaultWatchModule, VAULT_WATCH_DEFAULTS } = loadModule('vault-watch', dependencies, {
+    process: { platform: 'win32' }, Date,
+  });
   const manifest = { id: 'rr_obsd', ...(manifestDir ? { dir: manifestDir } : {}) };
-  const settings = { ...loaded.exports.VAULT_WATCH_DEFAULTS, ...stored };
+  const settings = { ...VAULT_WATCH_DEFAULTS, ...stored };
   const persist = async () => { saved.push(JSON.parse(JSON.stringify(settings))); };
   const host = new FakeHost(app, manifest);
-  const plugin = new loaded.exports.VaultWatchModule(host, settings, persist);
+  const plugin = new VaultWatchModule(host, settings, persist);
   const containerEl = { empty: () => controls.clear(), createEl: () => {} };
   t.after(async () => {
     plugin.onunload();

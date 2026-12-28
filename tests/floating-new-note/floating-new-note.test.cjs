@@ -1,21 +1,11 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const { loadModule } = require('../helpers/load-module.cjs');
 
-const filename = path.join(__dirname, '../src/modules/floating-new-note.js');
-const moduleMock = { exports: {} };
-vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
-  module: moduleMock,
-  require(id) {
-    assert.equal(id, 'obsidian');
-    return { setIcon: (element, icon) => { element.icon = icon; }, getIconIds: () => [] };
-  },
-  console, setTimeout, clearTimeout,
-}, { filename });
-const { FloatingNewNoteModule } = moduleMock.exports;
+const { FloatingNewNoteModule } = loadModule('floating-new-note', {
+  obsidian: { setIcon: (element, icon) => { element.icon = icon; }, getIconIds: () => [] },
+});
 
 class Element {
   constructor(className = '') {

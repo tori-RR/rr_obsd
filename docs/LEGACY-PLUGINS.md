@@ -8,9 +8,9 @@ All three snapshots were imported by commit [`2ea4f749f6292087c218e101a3accfa2ea
 
 | Snapshot path at that commit | Recorded version | Current implementation |
 | --- | --- | --- |
-| `tools/table-row-number/` | Manifest 1.0.0; imported README identifies the delivered behavior as v1.10 | `src/modules/table-row-number.js` |
-| `tools/floating-new-note/` | 1.3.0 | `src/modules/floating-new-note.js`; shared root `styles.css` |
-| `tools/vault-watch/` | 0.1.0 preview | `src/modules/vault-watch.js`, `src/vault-watch/`, `native/` |
+| `tools/table-row-number/` | Manifest 1.0.0; imported README identifies the delivered behavior as v1.10 | `src/modules/table-row-number/` |
+| `tools/floating-new-note/` | 1.3.0 | `src/modules/floating-new-note/` |
+| `tools/vault-watch/` | 0.1.0 preview | `src/modules/vault-watch/`, `native/` |
 
 The importing commit describes the earlier source workspace as `obsidian_plugin_draft`. Vault Watch also originated in [tori-RR/obsidian-vault-watch](https://github.com/tori-RR/obsidian-vault-watch). These are origin references, not a claim that another repository remains actively maintained or matches the current integrated implementation.
 
@@ -33,10 +33,10 @@ The archive includes the old standalone manifests, build scripts, tests and docu
 
 ## Material retained in current documentation
 
-- Useful standalone development constraints were consolidated into root [AGENTS.md](../AGENTS.md), including lifecycle ownership, queue guards, path safety and scoped tests.
-- Installation, operation and rollback guidance was updated in [VAULT-WATCH.md](VAULT-WATCH.md) and the root README.
+- Useful standalone development constraints were consolidated into the repository’s `AGENTS.md`, including lifecycle ownership, queue guards, path safety and scoped tests.
+- Installation, operation and rollback guidance was updated in [VAULT-WATCH.md](VAULT-WATCH.md) and [INSTALLATION.md](INSTALLATION.md).
 - The old architecture and validation files were byte-identical to the root copies at the inspected baseline. Historical validation remains dated in [VALIDATION.md](VALIDATION.md).
 - The root native-process tests already include the later timeout adjustments. The integrated lifecycle harness supersedes the standalone entrypoint harness.
-- Floating New Note's old stylesheet differs from the root stylesheet only in its title comment. Module implementations, shared settings and current styles remain authoritative.
+- Floating New Note's old stylesheet differs from the integrated stylesheet only in its title comment. Module implementations, shared settings and current styles remain authoritative.
 
 The historical Table Row Number manifest/version mismatch is preserved as recorded; it is not retroactively rewritten. Current release versions come from the root package and manifest.

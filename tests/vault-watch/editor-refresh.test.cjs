@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { setTimeout: sleep } = require('node:timers/promises');
-const { EditorRefresh } = require('../src/vault-watch/editor-refresh');
+const { EditorRefresh } = require('../../src/modules/vault-watch/editor-refresh');
 
 function deferred() {
   let resolve, reject;

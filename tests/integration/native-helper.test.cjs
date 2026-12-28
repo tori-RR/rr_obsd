@@ -6,7 +6,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { setTimeout: sleep } = require('node:timers/promises');
 
-const native = path.join(__dirname, '..', 'native', 'watch.ps1');
+const native = path.join(__dirname, '..', '..', 'native', 'watch.ps1');
 const powershell = path.join(process.env.SystemRoot || 'C:\\Windows',
   'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 

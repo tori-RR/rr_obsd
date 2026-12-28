@@ -4,17 +4,20 @@
 
 | File | Responsibility |
 | --- | --- |
-| `src/main.js` | Plugin lifecycle, shared settings, legacy settings migration and module composition |
-| `src/modules/table-row-number.js` | Table numbering, styles and module-owned UI resources |
-| `src/modules/floating-new-note.js` | New-note button, destination resolution and module-owned UI resources |
-| `src/modules/vault-watch.js` | Watcher lifecycle, commands, status and refresh scheduling |
-| `src/vault-watch/native-bridge.js` | Hidden child process, bounded JSON stream, heartbeat and retry |
-| `src/vault-watch/reconciler.js` | Read-only enumeration, path validation and serial reconciliation plans |
-| `src/vault-watch/obsidian-adapter.js` | Guarded entry into Obsidian's adapter queue |
-| `src/vault-watch/editor-refresh.js` | Guarded refresh of open Markdown views |
+| `src/main.js` | Plugin lifecycle and module composition |
+| `src/settings.js` | Shared settings tab, loading and legacy migration |
+| `src/modules/table-row-number/` | Table numbering, styles and module-owned UI resources |
+| `src/modules/floating-new-note/` | New-note button, destination resolution and module-owned UI resources |
+| `src/modules/vault-watch/index.js` | Watcher lifecycle, commands and status |
+| `src/modules/vault-watch/scheduler.js` | Active-note and full-scan timers |
+| `src/modules/*/settings.js` | Feature defaults and settings controls |
+| `src/modules/vault-watch/native-bridge.js` | Hidden child process, bounded JSON stream, heartbeat and retry |
+| `src/modules/vault-watch/reconciler.js` | Read-only enumeration, path validation and serial reconciliation plans |
+| `src/modules/vault-watch/obsidian-adapter.js` | Guarded entry into Obsidian's adapter queue |
+| `src/modules/vault-watch/editor-refresh.js` | Guarded refresh of open Markdown views |
 | `native/watch.ps1` | .NET FileSystemWatcher, bounded event queue and native handle ownership |
 
-`src/` is the only maintained implementation. Earlier standalone plugins are recoverable from Git as described in [LEGACY-PLUGINS.md](LEGACY-PLUGINS.md). The JavaScript is bundled into `main.js`; Obsidian and Node built-ins remain external. The helper remains a separate file in the ZIP. No runtime package manager or downloaded native executable is required.
+`src/` is the only maintained implementation. Earlier standalone plugins are recoverable from Git as described in [LEGACY-PLUGINS.md](LEGACY-PLUGINS.md). The JavaScript is bundled into `dist/rr_obsd/main.js`; Obsidian and Node built-ins remain external. The helper remains a separate file in the ZIP. No runtime package manager or downloaded native executable is required.
 
 ## Module lifecycle
 

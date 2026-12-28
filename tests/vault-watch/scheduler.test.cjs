@@ -2,9 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
+const { loadModule } = require('../helpers/load-module.cjs');
 const { EventEmitter } = require('node:events');
 
 function deferred() {
@@ -95,27 +94,19 @@ async function harness(t, hooks = {}) {
       },
     },
   };
-  const sourcePath = path.resolve(__dirname, '../src/modules/vault-watch.js');
-  const exported = { exports: {} };
-  const context = {
-    module: exported,
-    require: identifier => {
-      if (identifier === 'obsidian') return { Notice: class { constructor(message) { calls.notices.push(message); } },
-        Setting: class {}, normalizePath: value => value.replace(/\\/g, '/') };
-      // Match the component basename so the test survives source-directory moves.
-      if (identifier.endsWith('/native-bridge')) return { NativeBridge };
-      if (identifier.endsWith('/reconciler')) return { Reconciler };
-      if (identifier.endsWith('/editor-refresh')) return { EditorRefresh };
-      if (identifier.endsWith('/obsidian-adapter')) return { createApplyPath: () => async () => {} };
-      if (identifier === 'node:path') return path;
-      throw new Error(`Unexpected dependency: ${identifier}`);
-    },
+  const { VaultWatchModule, VAULT_WATCH_DEFAULTS } = loadModule('vault-watch', {
+    obsidian: { Notice: class { constructor(message) { calls.notices.push(message); } },
+      Setting: class {}, normalizePath: value => value.replace(/\\/g, '/') },
+    'node:path': path,
+    './native-bridge': { NativeBridge },
+    './reconciler': { Reconciler },
+    './editor-refresh': { EditorRefresh },
+    './obsidian-adapter': { createApplyPath: () => async () => {} },
+  }, {
     process: { platform: 'win32' },
     Date: class extends Date { static now() { return clock.now; } },
     setTimeout: clock.setTimeout.bind(clock), clearTimeout: clock.clearTimeout.bind(clock),
-  };
-  vm.runInNewContext(fs.readFileSync(sourcePath, 'utf8'), context, { filename: sourcePath });
-  const { VaultWatchModule, VAULT_WATCH_DEFAULTS } = exported.exports;
+  });
   const settings = { ...VAULT_WATCH_DEFAULTS, ...hooks.settings };
   const module = new VaultWatchModule(host, settings, async () => {});
   await module.onload();

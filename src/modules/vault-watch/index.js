@@ -1,16 +1,14 @@
 'use strict';
 // Vault Watch — Windows 原生文件监听模块（自 obsidian-vault-watch v0.1.0 移植）。
 // The index pipeline and clean-editor loading have separate cancellation guards.
-const { Notice, Setting, normalizePath } = require('obsidian');
+const { Notice, normalizePath } = require('obsidian');
 const path = require('node:path');
-const { NativeBridge } = require('../vault-watch/native-bridge');
-const { Reconciler } = require('../vault-watch/reconciler');
-const { createApplyPath } = require('../vault-watch/obsidian-adapter');
-const { EditorRefresh } = require('../vault-watch/editor-refresh');
-
-const DEFAULTS = { enabled: true, showStatus: true, debounceMs: 200, activeCheckSeconds: 5, safetyScanSeconds: 180 };
-const LABELS = { stopped: '已暂停', starting: '启动中', scanning: '核对中', watching: '监听中',
-  online: '监听中', idle: '监听中', offline: '等待连接', error: '需要检查', unsupported: '仅支持 Windows' };
+const { NativeBridge } = require('./native-bridge');
+const { Reconciler } = require('./reconciler');
+const { createApplyPath } = require('./obsidian-adapter');
+const { EditorRefresh } = require('./editor-refresh');
+const { DEFAULTS, LABELS, renderSettings } = require('./settings');
+const { stopTimers, startTimers } = require('./scheduler');
 
 class VaultWatchModule {
   constructor(host, settings, persist) {
@@ -179,61 +177,15 @@ class VaultWatchModule {
   }
 
   stopTimers() {
-    ++this.timerEpoch;
-    clearTimeout(this._activeTimer);
-    clearTimeout(this._safetyTimer);
-    this._activeTimer = this._safetyTimer = null;
+    stopTimers(this);
   }
 
   startTimers(lifecycle) {
-    const timerEpoch = this.timerEpoch;
-    const current = () => !this.unloaded && this.online && this.settings.enabled && lifecycle === this.lifecycle && timerEpoch === this.timerEpoch;
-    if (!current()) return;
-    const arm = (key, seconds, operation) => {
-      if (!seconds || this[key] !== null) return;
-      // Keep a timer slot occupied until the async operation finishes, so no
-      // second scan/read is scheduled while a slow NAS call is in flight.
-      const timer = setTimeout(async () => {
-        if (!current()) return;
-        try { await operation(); } catch { if (current()) this.fail(); }
-        finally {
-          if (current() && this[key] === timer) { this[key] = null; this.startTimers(lifecycle); }
-        }
-      }, seconds * 1000);
-      this[key] = timer;
-      this[key].unref?.();
-    };
-    arm('_activeTimer', this.settings.activeCheckSeconds, () => this.editorRefresh?.refreshActive());
-    arm('_safetyTimer', this.settings.safetyScanSeconds, async () => {
-      const done = await this.reconciler?.rescan('safety');
-      if (done && current()) await this.editorRefresh?.refreshOpen();
-    });
+    startTimers(this, lifecycle);
   }
 
-  renderSettings(containerEl, rerender = () => { containerEl.empty(); this.renderSettings(containerEl); }) {
-    containerEl.createEl('p', { text: '让外部编辑自动反映到当前仓库。笔记仍保存在原位置。' });
-    new Setting(containerEl).setName('原生文件监听').setDesc('设置立即生效。每个已打开的仓库运行一个隐藏的 Windows 监听进程。')
-      .addToggle(toggle => toggle.setValue(this.settings.enabled).onChange(async value => {
-        this.settings.enabled = value; await this.persist(); await this.restart(); rerender();
-      }));
-    new Setting(containerEl).setName('状态栏').addToggle(toggle => toggle.setValue(this.settings.showStatus).onChange(async value => {
-      this.settings.showStatus = value; await this.persist(); this.renderStatus();
-    }));
-    new Setting(containerEl).setName('合并变化的等待时间').setDesc('批量修改时合并重复事件，单位为毫秒。')
-      .addSlider(slider => slider.setLimits(100, 1000, 50).setValue(this.settings.debounceMs).setDynamicTooltip().onChange(async value => {
-        this.settings.debounceMs = value; await this.persist(); await this.restart();
-      }));
-    new Setting(containerEl).setName('当前状态').setDesc(`${LABELS[this.status] || this.status}${this.lastErrorCode ? ` · ${this.lastErrorCode}` : ''}`)
-      .addButton(button => button.setButtonText('重启监听').onClick(async () => { await this.restart(); rerender(); }));
-    new Setting(containerEl).setName('活动笔记补查').setDesc('秒；只检查当前打开的编辑笔记，0 为关闭。正在编辑时保留本地输入。')
-      .addSlider(slider => slider.setLimits(0, 30, 1).setValue(this.settings.activeCheckSeconds).setDynamicTooltip().onChange(async value => {
-        this.settings.activeCheckSeconds = value; await this.persist(); await this.restart();
-      }));
-    new Setting(containerEl).setName('全库兜底检查').setDesc('秒；完成一轮后再等待，0 为关闭。未变化的文件不重复更新索引。')
-      .addSlider(slider => slider.setLimits(0, 600, 30).setValue(this.settings.safetyScanSeconds).setDynamicTooltip().onChange(async value => {
-        this.settings.safetyScanSeconds = value; await this.persist(); await this.restart();
-      }));
-    containerEl.createEl('p', { text: '正常按事件更新；漏通知时补查活动笔记并低频核对目录。启动、恢复和手动检查执行完整核对。' });
+  renderSettings(containerEl, rerender) {
+    renderSettings(this, containerEl, rerender);
   }
 }
 

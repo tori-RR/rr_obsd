@@ -6,8 +6,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { setTimeout: sleep } = require('node:timers/promises');
-const { NativeBridge } = require('../src/vault-watch/native-bridge');
-const { Reconciler } = require('../src/vault-watch/reconciler');
+const { NativeBridge } = require('../../src/modules/vault-watch/native-bridge');
+const { Reconciler } = require('../../src/modules/vault-watch/reconciler');
 
 test('native bridge and reconciler keep a disk-backed mock index current end to end', {
   skip: process.platform !== 'win32',
@@ -69,7 +69,7 @@ test('native bridge and reconciler keep a disk-backed mock index current end to 
     },
   });
 
-  bridge = new NativeBridge({ root, helperPath: path.join(__dirname, '..', 'native', 'watch.ps1') });
+  bridge = new NativeBridge({ root, helperPath: path.join(__dirname, '..', '..', 'native', 'watch.ps1') });
   const track = (promise) => { void promise.catch((error) => failures.push(error.code || error.message)); };
   bridge.on('diagnostic', (diagnostic) => failures.push(diagnostic.code));
   bridge.on('message', (message) => {
