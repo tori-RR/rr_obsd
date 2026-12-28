@@ -494,8 +494,7 @@ class Reconciler {
     return { pending, unresolved: this._failed.size, attempts: this.retryCount };
   }
 
-  // Share one timer across paths. Spend a retry even when the share cannot be
-  // read, and keep exhausted failures visible until a later event/scan confirms them.
+  // Share one timer across paths. Exhausted failures remain visible until confirmed.
   _scheduleRetry(epoch) {
     clearTimeout(this._retryTimer);
     this._retryTimer = null;
@@ -514,22 +513,38 @@ class Reconciler {
     const now = Date.now();
     const due = [...this._failed].filter(([, item]) => item.due <= now);
     if (!due.length) return false;
-    this.retryCount += due.length;
     try {
       await this._assertRoot();
-      const counts = { confirmed: 0, failed: 0, skipped: 0 };
-      for (const [name] of due) {
-        if (!this._active(epoch)) return false;
+    } catch (error) {
+      // Back off the share independently. No individual path has been tried.
+      for (const [, item] of due) {
+        const failures = item.rootFailures ?? 0;
+        item.rootFailures = failures + 1;
+        item.due = Date.now() + (RETRY_DELAYS[failures + 1] ?? Infinity);
+      }
+      throw error;
+    }
+    const counts = { confirmed: 0, failed: 0, skipped: 0 };
+    let code;
+    for (const [name, item] of due) {
+      if (!this._active(epoch)) return false;
+      this.retryCount++;
+      item.rootFailures = 0;
+      try {
         const info = await this._pathInfo(name);
         if (!this._active(epoch)) return false;
         if (info.kind === 'missing') await this._assertRoot();
         if (!this._active(epoch)) return false;
         await this._apply(name, info, epoch, counts);
-      }
-    } finally {
-      for (const [, item] of due) {
+      } catch (error) {
+        code ??= error.code || 'RECONCILE_FAILED';
+      } finally {
         item.due = Date.now() + (RETRY_DELAYS[++item.attempts] ?? Infinity);
       }
+    }
+    if (code && this._active(epoch)) {
+      this._status({ state: 'partial', reason: 'index-retry', code });
+      return false;
     }
     return this._active(epoch) && this._result('index-retry');
   }

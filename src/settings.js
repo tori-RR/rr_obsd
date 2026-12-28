@@ -5,18 +5,19 @@ const { DEFAULTS: trn } = require('./modules/table-row-number/settings');
 const { DEFAULTS: fnn } = require('./modules/floating-new-note/settings');
 const { DEFAULTS: vw } = require('./modules/vault-watch/settings');
 
-async function loadSettings(plugin) {
+async function loadSettings(plugin, current) {
   const stored = await plugin.loadData();
+  if (!current()) return;
   plugin.settings = {
     trn: { ...trn, ...stored?.trn },
     fnn: { ...fnn, ...stored?.fnn },
     vw: { ...vw, ...stored?.vw }
   };
-  await migrateLegacySettings(plugin, stored == null);
+  await migrateLegacySettings(plugin, stored == null, current);
 }
 
 // 一次性迁移：首次安装时读取旧独立插件（table-row-number / floating-new-note）的 data.json。
-async function migrateLegacySettings(plugin, freshInstall) {
+async function migrateLegacySettings(plugin, freshInstall, current) {
   if (!freshInstall) return;
   try {
     const adapter = plugin.app.vault.adapter;
@@ -28,8 +29,10 @@ async function migrateLegacySettings(plugin, freshInstall) {
     };
     let migrated = false;
     const trn = await readJson('table-row-number');
+    if (!current()) return;
     if (trn) { plugin.settings.trn = { ...plugin.settings.trn, ...trn }; migrated = true; }
     const fnn = await readJson('floating-new-note');
+    if (!current()) return;
     if (fnn) { plugin.settings.fnn = { ...plugin.settings.fnn, ...fnn }; migrated = true; }
     if (migrated) await plugin.saveData(plugin.settings);
   } catch (error) {

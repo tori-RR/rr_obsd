@@ -1,5 +1,9 @@
 # Validation
 
+## 0.5.2 — failure isolation (2026-12-28)
+
+Windows, Node.js 26.13.1, base `acd18d1` plus the 0.5.2 changes in this commit. Excluded unrelated AGENTS.md and test directories. All three reproductions failed on the baseline. After the fix, `npm run check` passed 133/133 without skips, including a separate share-root backoff test. Tested main.js SHA-256 `b8e97893169d4ae2ad5bcd19f9b75d2b2c2bd520fbf7b5a33515cc8f88c97928`. The tests inject read errors, permission failures and unload during startup in simulated hosts. Real Windows helper and Junction tests ran. No separate 0.5.2 UI acceptance or deployment.
+
 ## 0.5.1 — settings, measurement and pop-outs (2026-12-28)
 
 Windows, Node.js 26.13.1, base `b3e5889` plus this commit's changes. Unrelated AGENTS.md edits, historical test files and disposable vaults were excluded. Tested main.js SHA-256 `4c8b834a53abd78b99e337a2d77909f20f719ad846b7b273f20f9cf5272b53b5`.

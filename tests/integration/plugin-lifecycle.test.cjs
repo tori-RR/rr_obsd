@@ -329,6 +329,81 @@ test('silent adapter failure on an indexed file is retried on the next safety sc
   assert.equal(h.index.get('entry.md').content, 'longer');
 });
 
+test('unloading the toolbox mid-settings read or migration cannot register modules later', async () => {
+  for (const migrating of [false, true]) {
+    const gate = deferred(), entered = deferred();
+    let reads = 0, writes = 0, registrations = 0;
+    class Host {
+      loadData() { return migrating ? null : gate.promise; }
+      saveData() { writes++; }
+      addSettingTab() { registrations++; }
+      addRibbonIcon() { registrations++; }
+      addCommand() { registrations++; }
+      addStatusBarItem() { registrations++; return { style: {} }; }
+    }
+    const Toolbox = loadModule('../main', {
+      obsidian: { Plugin: Host, PluginSettingTab: class {}, normalizePath: x => x },
+      'node:path': path, './native-bridge': {}, './reconciler': {},
+    });
+    const plugin = new Toolbox();
+    plugin.app = { workspace: { onLayoutReady() { registrations++; } },
+      vault: { adapter: { read() { reads++; entered.resolve(); return gate.promise; } } } };
+    const loading = plugin.onload();
+    if (migrating) await entered.promise;
+    plugin.onunload();
+    gate.resolve(migrating ? '{}' : {});
+    await loading;
+    assert.equal(registrations, 0);
+    assert.equal(writes, 0);
+    assert.equal(reads, Number(migrating));
+    assert.equal(plugin.vw, undefined);
+  }
+});
+
+test('unavailable root backs off without charging an unvisited path', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const h = await createHarness(t);
+  h.put('a.md', 'available');
+  const apply = h.adapter.reconcileFile;
+  h.adapter.reconcileFile = async () => {};
+  await h.launch();
+  h.adapter.reconcileFile = apply;
+  const engine = h.plugin.reconciler, list = engine.fs.readdir;
+  engine.fs.readdir = async () => { throw Object.assign(new Error(), { code: 'EIO' }); };
+  t.mock.timers.tick(1000);
+  await assert.rejects(engine.flush(), { code: 'EIO' });
+  assert.deepEqual(engine.retryStats(), { unresolved: 1, pending: 1, attempts: 0 });
+  engine.fs.readdir = list;
+  t.mock.timers.tick(3000);
+  await engine.flush();
+  assert.equal(h.index.get('a.md')?.content, 'available');
+  assert.equal(engine.retryStats().attempts, 1);
+});
+
+test('a denied retry does not spend a healthy sibling budget or lose the original error', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const h = await createHarness(t);
+  h.put('a.md', 'blocked');
+  h.put('b.md', 'available');
+  const apply = h.adapter.reconcileFile;
+  h.adapter.reconcileFile = async () => {};
+  await h.launch();
+  h.adapter.reconcileFile = apply;
+  const engine = h.plugin.reconciler, stat = engine.fs.lstat;
+  engine.fs.lstat = async name => {
+    if (name.endsWith('a.md')) throw Object.assign(new Error(), { code: 'EACCES' });
+    return stat(name);
+  };
+  for (const ms of [1000, 3000, 10000]) {
+    t.mock.timers.tick(ms);
+    await engine.flush();
+    await Promise.resolve();
+  }
+  assert.equal(h.index.get('b.md')?.content, 'available');
+  assert.equal(h.plugin.lastErrorCode, 'EACCES');
+  assert.deepEqual(engine.retryStats(), { unresolved: 1, pending: 0, attempts: 4 });
+});
+
 test('manual partial result survives unrelated events and retries only the unconfirmed path', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   const h = await createHarness(t);

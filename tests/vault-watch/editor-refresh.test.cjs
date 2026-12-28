@@ -176,6 +176,22 @@ test('a newer request invalidates the running read and applies only the serializ
   assert.deepEqual(f.entries[0].calls, [['newest disk text', false]]);
 });
 
+test('an older read error preserves a queued refresh but never revives an invalidated job', async t => {
+  for (const stop of [false, true]) {
+    const f = fixture(t), first = deferred();
+    f.setRead(() => f.reads.length === 1 ? first.promise : Promise.resolve('newer'));
+    const job = f.refresh.refreshNow('A.md');
+    f.refresh.request('A.md');
+    f.refresh.request('A.md');
+    if (stop) f.refresh.stop();
+    first.reject(Object.assign(new Error(), { code: 'EIO' }));
+    assert.equal(await job, !stop);
+    assert.equal(f.reads.length, stop ? 1 : 2);
+    assert.equal(f.errors.length, stop ? 0 : 1);
+    assert.equal(f.entries[0].editor.value, stop ? 'original' : 'newer');
+  }
+});
+
 test('pause, unload, and host invalidation cancel a read that has already started', async t => {
   for (const action of ['offline', 'stop', 'host']) {
     let current = true;

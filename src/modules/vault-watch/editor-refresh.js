@@ -123,12 +123,15 @@ class EditorRefresh {
         do {
           job.again = false;
           const version = job.version;
-          applied = await this._refresh(job.path, () => this._active(job.epoch) &&
-            this.jobs.get(job.path) === job && job.version === version, periodic) || applied;
+          try {
+            applied = await this._refresh(job.path, () => this._active(job.epoch) &&
+              this.jobs.get(job.path) === job && job.version === version, periodic) || applied;
+          } catch (error) {
+            // An I/O failure belongs to this read, not the newer queued request.
+            if (this._active(job.epoch)) this.onError({ code: error.code || 'EDITOR_REFRESH_FAILED' });
+          }
           periodic = false;
         } while (job.again && this._active(job.epoch) && this.jobs.get(job.path) === job);
-      } catch (error) {
-        if (this._active(job.epoch)) this.onError({ code: error.code || 'EDITOR_REFRESH_FAILED' });
       } finally {
         job.running = false;
         if (this.jobs.get(job.path) === job) this.jobs.delete(job.path);
