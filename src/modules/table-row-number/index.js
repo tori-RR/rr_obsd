@@ -38,7 +38,8 @@ class TableRowNumberModule {
   }
 
   updateRibbonState() {
-    if (!this.ribbonIconEl) return;
+    if (this.unloaded || !this.ribbonIconEl) return;
+    this.ribbonIconEl.addClass("rr-trn-toggle");
     if (this.settings.enabled) {
       this.ribbonIconEl.addClass("is-active");
       this.ribbonIconEl.setAttribute("aria-label", "表格行号：已开启");

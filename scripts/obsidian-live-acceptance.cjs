@@ -208,7 +208,7 @@ async function run(app, options) {
       module.settings.targetFolderMode = 'active';
       module.injectAll();
       check(app.workspace.getActiveFile()?.path === A, 'The active file escaped the test directory.');
-      const button = leaf.containerEl.querySelector('.fab-container .fab-btn');
+      const button = leaf.containerEl.querySelector('.rr-fab-container .rr-fab-btn');
       check(button, 'New-note button missing from the test tab.');
       button.click();
       await until(() => app.vault.getAbstractFileByPath(`${relativeRoot}/Untitled.md`), 'new sibling note');

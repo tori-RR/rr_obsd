@@ -53,7 +53,7 @@ class FloatingNewNoteModule {
     }
     const leaves = this.host.app.workspace.getLeavesOfType("markdown");
     const containers = new Set(leaves.map((leaf) => leaf.containerEl).filter(Boolean));
-    for (const [container, fab] of this.buttons) {
+    for (const container of this.buttons.keys()) {
       if (!containers.has(container)) {
         this.detach(container);
       }
@@ -62,7 +62,6 @@ class FloatingNewNoteModule {
       const container = leaf.containerEl;
       if (!container) continue;
       if (this.buttons.get(container)?.parentElement === container) {
-        this.updateStyles(container);
         continue;
       }
       this.inject(container);
@@ -72,9 +71,9 @@ class FloatingNewNoteModule {
   inject(container) {
     if (this.unloaded || !this.settings.enabled) return;
     this.detach(container);
-    const fab = container.createDiv({ cls: "fab-container" });
+    const fab = container.createDiv({ cls: "rr-fab-container" });
     this.buttons.set(container, fab);
-    const btn = fab.createDiv({ cls: "fab-btn" });
+    const btn = fab.createDiv({ cls: "rr-fab-btn" });
     const current = () => !this.unloaded && this.settings.enabled && this.buttons.get(container) === fab &&
       fab.parentElement === container && container.isConnected !== false;
     let creating = false;
@@ -105,22 +104,27 @@ class FloatingNewNoteModule {
     this.updateStyles(container);
   }
 
+  refreshStyles() {
+    if (this.unloaded || !this.settings.enabled) return;
+    for (const container of this.buttons.keys()) this.updateStyles(container);
+  }
+
   updateStyles(container) {
     const fab = this.buttons.get(container);
     if (!fab) return;
     const { opacity, hoverBlend, btnOpacity } = this.settings;
     const hoverOpacity = opacity + (btnOpacity - opacity) * hoverBlend;
     const activeOpacity = Math.max(btnOpacity, opacity);
-    fab.style.setProperty("--fab-zone", `${this.settings.zoneSize}px`);
-    fab.style.setProperty("--fab-size", `${this.settings.fabSize}px`);
-    fab.style.setProperty("--fab-offset-x", `${this.settings.fabOffsetX}px`);
-    fab.style.setProperty("--fab-offset-y", `${this.settings.fabOffsetY}px`);
-    fab.style.setProperty("--fab-opacity", `${opacity}`);
-    fab.style.setProperty("--fab-hover-opacity", `${hoverOpacity}`);
-    fab.style.setProperty("--fab-active-opacity", `${activeOpacity}`);
-    fab.style.setProperty("--fab-hover-scale", `${this.settings.debugHoverScale}`);
-    fab.style.setProperty("--fab-active-scale", `${this.settings.debugActiveScale}`);
-    const btn = fab.querySelector(".fab-btn");
+    fab.style.setProperty("--rr-fab-zone", `${this.settings.zoneSize}px`);
+    fab.style.setProperty("--rr-fab-size", `${this.settings.fabSize}px`);
+    fab.style.setProperty("--rr-fab-offset-x", `${this.settings.fabOffsetX}px`);
+    fab.style.setProperty("--rr-fab-offset-y", `${this.settings.fabOffsetY}px`);
+    fab.style.setProperty("--rr-fab-opacity", `${opacity}`);
+    fab.style.setProperty("--rr-fab-hover-opacity", `${hoverOpacity}`);
+    fab.style.setProperty("--rr-fab-active-opacity", `${activeOpacity}`);
+    fab.style.setProperty("--rr-fab-hover-scale", `${this.settings.debugHoverScale}`);
+    fab.style.setProperty("--rr-fab-active-scale", `${this.settings.debugActiveScale}`);
+    const btn = fab.querySelector(".rr-fab-btn");
     if (btn && this.settings.icon && this.icons.get(btn) !== this.settings.icon) {
       this.icons.set(btn, this.settings.icon);
       setIcon(btn, this.settings.icon);
@@ -137,8 +141,8 @@ class FloatingNewNoteModule {
     this.removeAll();
   }
 
-  renderSettings(containerEl, rerender) {
-    renderSettings(this, containerEl, rerender);
+  renderSettings(containerEl) {
+    renderSettings(this, containerEl);
   }
 }
 

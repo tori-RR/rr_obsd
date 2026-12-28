@@ -1,5 +1,7 @@
 'use strict';
 
+const { columnWidth, measuredWidth } = require('./labels');
+
 const CHAR_WIDTH = {
   "decimal": 0.62, "lower-alpha": 0.55, "upper-alpha": 0.72,
   "lower-roman": 0.5, "upper-roman": 0.72
@@ -19,16 +21,8 @@ function fontSizeFactor(settings) {
 
 function computeWidth(settings, rowCount) {
   if (rowCount <= 0) return "3em";
-  let maxLabelLen;
   const fmt = settings.format;
-  if (fmt === "decimal") {
-    const maxNum = settings.startFrom + rowCount - 1;
-    maxLabelLen = String(Math.max(1, maxNum)).length;
-  } else if (fmt === "lower-alpha" || fmt === "upper-alpha") {
-    maxLabelLen = rowCount <= 26 ? 1 : rowCount <= 702 ? 2 : 3;
-  } else {
-    maxLabelLen = rowCount < 4 ? 1 : rowCount < 9 ? 3 : rowCount < 39 ? 5 : 7;
-  }
+  const maxLabelLen = measuredWidth({ ...settings, separator: '' }, rowCount, text => text.length);
   const charW = CHAR_WIDTH[fmt] || 0.62;
   const sepW = (settings.separator || "").length * 0.35;
   const sizeFactor = fontSizeFactor(settings);
@@ -42,8 +36,8 @@ const TABLES = '.markdown-preview-view table, .markdown-source-view.is-live-prev
 
 function resizeTable(settings, table) {
   const rows = Array.from(table.tBodies).reduce((sum, body) => sum + body.rows.length, 0);
-  const width = computeWidth(settings, rows);
-  if (table.style.getPropertyValue('--trn-width') !== width) table.style.setProperty('--trn-width', width);
+  const width = columnWidth(table, settings, rows) ?? computeWidth(settings, rows);
+  if (table.style.getPropertyValue('--rr-trn-width') !== width) table.style.setProperty('--rr-trn-width', width);
 }
 
 function resizeAll(settings, root = document) {
@@ -59,7 +53,11 @@ function startAutoSize(feature) {
   const active = () => feature.observer === observer && !feature.unloaded && feature.settings.enabled;
   const schedule = () => {
     if (!active() || feature.frame) return;
-    feature.frame = requestAnimationFrame(() => {
+    // Electron can suspend animation frames for hidden or minimized vaults.
+    const hidden = document.hidden;
+    feature.cancelFrame = hidden ? clearTimeout : cancelAnimationFrame;
+    const enqueue = hidden ? callback => setTimeout(callback, 100) : requestAnimationFrame;
+    feature.frame = enqueue(() => {
       if (!active()) return;
       feature.frame = null;
       if (all) resizeAll(feature.settings);
@@ -91,7 +89,7 @@ function startAutoSize(feature) {
 function stopAutoSize(feature) {
   feature.observer?.disconnect();
   feature.observer = null;
-  if (feature.frame) cancelAnimationFrame(feature.frame);
+  if (feature.frame) feature.cancelFrame(feature.frame);
   feature.frame = null;
   for (const ref of feature.refs || []) feature.host.app.workspace.offref?.(ref);
   feature.refs = [];

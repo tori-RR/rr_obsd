@@ -1,6 +1,7 @@
 'use strict';
 
-const { Plugin } = require('obsidian');
+const { createSettingsWriter } = require('./settings-writer');
+const { Plugin, Notice } = require('obsidian');
 const { loadSettings, RRObsdSettingTab } = require('./settings');
 const { VaultWatchModule } = require('./modules/vault-watch');
 const { TableRowNumberModule } = require('./modules/table-row-number');
@@ -10,7 +11,11 @@ module.exports = class RRObsdToolbox extends Plugin {
   async onload() {
     await loadSettings(this);
 
-    const persist = () => this.saveData(this.settings);
+    this.writer = createSettingsWriter(
+      () => this.saveData(this.settings),
+      () => new Notice('工具箱设置未保存，请检查仓库连接和写入权限。')
+    );
+    const persist = this.writer.schedule;
     this.trn = new TableRowNumberModule(this, this.settings.trn, persist);
     this.fnn = new FloatingNewNoteModule(this, this.settings.fnn, persist);
     this.vw = new VaultWatchModule(this, this.settings.vw, persist);
@@ -25,5 +30,6 @@ module.exports = class RRObsdToolbox extends Plugin {
     this.trn?.onunload();
     this.fnn?.onunload();
     this.vw?.onunload();
+    void this.writer?.close();
   }
 };

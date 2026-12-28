@@ -48,16 +48,16 @@ class IconPicker {
   }
 
   render() {
-    const wrapper = this.container.createDiv({ cls: "icon-picker-wrapper" });
-    this.previewEl = wrapper.createDiv({ cls: "icon-picker-preview" });
+    const wrapper = this.container.createDiv({ cls: "rr-icon-picker-wrapper" });
+    this.previewEl = wrapper.createDiv({ cls: "rr-icon-picker-preview" });
     this.updatePreview();
     this.inputEl = wrapper.createEl("input", {
-      cls: "icon-picker-input",
+      cls: "rr-icon-picker-input",
       type: "text",
       placeholder: "搜索图标…",
       value: this.value
     });
-    this.dropdownEl = wrapper.createDiv({ cls: "icon-picker-dropdown" });
+    this.dropdownEl = wrapper.createDiv({ cls: "rr-icon-picker-dropdown" });
     this.dropdownEl.style.display = "none";
     this.inputEl.addEventListener("focus", () => this.open());
     this.inputEl.addEventListener("input", () => this.filter());
@@ -91,17 +91,17 @@ class IconPicker {
     const matched = query ? this.allIcons.filter((id) => id.includes(query)).slice(0, 80) : this.allIcons.slice(0, 80);
     this.dropdownEl.empty();
     if (matched.length === 0) {
-      this.dropdownEl.createDiv({ cls: "icon-picker-empty" }).setText("无匹配图标");
+      this.dropdownEl.createDiv({ cls: "rr-icon-picker-empty" }).setText("无匹配图标");
       return;
     }
     for (const iconId of matched) {
-      const row = this.dropdownEl.createDiv({ cls: "icon-picker-row" });
-      const iconEl = row.createDiv({ cls: "icon-picker-row-icon" });
+      const row = this.dropdownEl.createDiv({ cls: "rr-icon-picker-row" });
+      const iconEl = row.createDiv({ cls: "rr-icon-picker-row-icon" });
       try {
         setIcon(iconEl, iconId);
       } catch {
       }
-      row.createDiv({ cls: "icon-picker-row-name" }).setText(iconId);
+      row.createDiv({ cls: "rr-icon-picker-row-name" }).setText(iconId);
       if (iconId === this.value) {
         row.addClass("is-selected");
       }

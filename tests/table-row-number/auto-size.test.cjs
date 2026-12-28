@@ -5,11 +5,11 @@ const assert = require('node:assert/strict');
 const { computeWidth } = require('../../src/modules/table-row-number/auto-size');
 const { loadModule } = require('../helpers/load-module.cjs');
 
-test('row widths preserve the existing decimal, alphabetic and Roman calculations', () => {
+test('fallback widths include the longest decimal, alphabetic and Roman label', () => {
   const base = { separator: '. ', startFrom: 1, fontSize: '1em' };
   assert.equal(computeWidth({ ...base, format: 'decimal', startFrom: 99 }, 2), '3.56em');
   assert.equal(computeWidth({ ...base, format: 'lower-alpha' }, 27), '2.80em');
-  assert.equal(computeWidth({ ...base, format: 'upper-roman' }, 9), '5.30em');
+  assert.equal(computeWidth({ ...base, format: 'upper-roman' }, 9), '4.58em');
 });
 
 test('the table module applies the configured counter and removes its stylesheet on unload', async () => {
@@ -26,8 +26,8 @@ test('the table module applies the configured counter and removes its stylesheet
   const host = { app: { workspace: { on() {} } }, registerEvent() {}, addRibbonIcon() {}, addCommand() {} };
   const feature = new TableRowNumberModule(host, { enabled: true, startFrom: 5, format: 'decimal', separator: '. ' });
   await feature.onload();
-  assert.ok(style.textContent.includes('counter-reset: row-num 4;'));
-  assert.ok(style.textContent.includes('content: counter(row-num, decimal) ".";'));
+  assert.ok(style.textContent.includes('counter-reset: rr-row-num 4;'));
+  assert.ok(style.textContent.includes('content: counter(rr-row-num, decimal) ".";'));
   feature.onunload();
   assert.equal(style, null);
 });
@@ -74,7 +74,7 @@ test('unrelated mutations do not rescan tables and repeated row edits avoid styl
   const document = { querySelectorAll() { scans++; return [table]; }, createElement: () => ({ remove() {} }), head: { appendChild() {} } };
   const { TableRowNumberModule } = loadModule('table-row-number', { obsidian: {} }, {
     document, MutationObserver: class { constructor(cb) { observe = cb; } observe() {} disconnect() {} },
-    requestAnimationFrame(cb) { next = cb; return 1; },
+    requestAnimationFrame(cb) { next = cb; return 1; }, cancelAnimationFrame() {},
   });
   const host = { app: { workspace: { on() {} } }, addRibbonIcon() {}, addCommand() {} };
   const feature = new TableRowNumberModule(host, { enabled: true, startFrom: 1, format: 'decimal' });
@@ -85,5 +85,36 @@ test('unrelated mutations do not rescan tables and repeated row edits avoid styl
   next();
   assert.equal(scans, 1);
   assert.equal(writes, 1);
+  feature.onunload();
+});
+
+test('column width includes the widest actual label, custom offset and suffix', () => {
+  const { labelFor, measuredWidth } = require('../../src/modules/table-row-number/labels');
+  assert.equal(labelFor(703, 'lower-alpha'), 'aaa');
+  assert.equal(labelFor(3888, 'upper-roman'), 'MMMDCCCLXXXVIII');
+  assert.equal(labelFor(4000, 'upper-roman'), '4000');
+  assert.equal(labelFor(-5, 'lower-alpha'), '-5');
+  const settings = { startFrom: 26, format: 'upper-alpha', separator: ') ' };
+  const labels = [];
+  const measure = s => { labels.push(s); return s.length * 10; };
+  assert.equal(measuredWidth(settings, 2, measure), 30);
+  assert.deepEqual(labels, ['Z)', 'AA)']);
+});
+
+test('hidden vaults size added tables without waiting for a suspended animation frame', async () => {
+  let next, observe, width;
+  const document = { hidden: true, querySelectorAll: () => [], createElement: () => ({ remove() {} }), head: { appendChild() {} } };
+  const { TableRowNumberModule } = loadModule('table-row-number', { obsidian: {} }, {
+    document, MutationObserver: class { constructor(cb) { observe = cb; } observe() {} disconnect() {} },
+    setTimeout(cb) { next = cb; return 1; },
+  });
+  const host = { app: { workspace: { on() {} } }, addRibbonIcon() {}, addCommand() {} };
+  const feature = new TableRowNumberModule(host, { enabled: true, startFrom: 1, format: 'decimal' });
+  await feature.onload();
+  const table = { isConnected: true, nodeType: 1, matches: () => true, tBodies: [{ rows: { length: 8 } }],
+    style: { getPropertyValue: () => width, setProperty(k, v) { width = v; } } };
+  observe([{ target: {}, addedNodes: [table] }]);
+  next();
+  assert.ok(width);
   feature.onunload();
 });

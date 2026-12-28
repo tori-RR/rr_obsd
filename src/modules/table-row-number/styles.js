@@ -13,7 +13,7 @@ function applyStyle(feature) {
   const sepRaw = settings.separator || "";
   const sepTrimmed = sepRaw.replace(/\s+$/, "");
   const trailingSpaces = sepRaw.length - sepTrimmed.length;
-  const sep = sepTrimmed.replace(/"/g, '\\"');
+  const sep = sepTrimmed.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   const padRight = (0.4 + trailingSpaces * 0.35).toFixed(2) + "em";
   const fmt = settings.format;
   const fontFamily = resolveFontFamily(settings);
@@ -21,31 +21,31 @@ function applyStyle(feature) {
   const fontWeight = settings.fontWeight || "600";
 
   const style = document.createElement("style");
-  style.id = "table-row-number-style";
+  style.id = "rr-table-row-number-style";
   style.textContent = `
 .markdown-preview-view table,
 .markdown-source-view.is-live-preview table {
-  counter-reset: row-num ${offset};
+  counter-reset: rr-row-num ${offset};
 }
 .markdown-preview-view table tbody tr,
 .markdown-source-view.is-live-preview table tbody tr {
-  counter-increment: row-num;
+  counter-increment: rr-row-num;
 }
 .markdown-preview-view table thead tr th:first-child,
 .markdown-preview-view table tbody tr td:first-child,
 .markdown-source-view.is-live-preview table thead tr th:first-child,
 .markdown-source-view.is-live-preview table tbody tr td:first-child {
-  padding-left: var(--trn-width, 3em) !important;
+  padding-left: var(--rr-trn-width, 3em) !important;
   position: relative;
 }
 .markdown-preview-view table tbody tr td:first-child::before,
 .markdown-source-view.is-live-preview table tbody tr td:first-child::before {
-  content: counter(row-num, ${fmt}) "${sep}";
+  content: counter(rr-row-num, ${fmt}) "${sep}";
   position: absolute;
   left: 0;
   top: 50%;
   transform: translateY(-50%);
-  width: var(--trn-width, 3em);
+  width: var(--rr-trn-width, 3em);
   padding-right: ${padRight};
   box-sizing: border-box;
   text-align: right;
@@ -59,21 +59,21 @@ function applyStyle(feature) {
   white-space: nowrap;
   overflow: hidden;
 }
-.side-dock-ribbon-action.is-active[aria-label*="行号"] {
+.rr-trn-toggle.is-active {
   color: var(--interactive-accent);
 }
 /* 字体输入行的 refresh 按钮悬停 */
-.trn-font-refresh {
+.rr-trn-font-refresh {
   cursor: pointer;
 }
-.trn-font-refresh svg {
+.rr-trn-font-refresh svg {
   transition: transform 0.3s;
 }
-.trn-font-refresh.is-loading svg {
-  animation: trn-spin 0.8s linear infinite;
+.rr-trn-font-refresh.is-loading svg {
+  animation: rr-trn-spin 0.8s linear infinite;
   transform-origin: center;
 }
-@keyframes trn-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+@keyframes rr-trn-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
 `;
   document.head.appendChild(style);
   feature.style = style;

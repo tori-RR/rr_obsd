@@ -17,17 +17,23 @@ function renderSettings(feature, containerEl, rerender = () => { containerEl.emp
   }));
   new Setting(containerEl).setName('合并变化的等待时间').setDesc('批量修改时合并重复事件，单位为毫秒。')
     .addSlider(slider => slider.setLimits(100, 1000, 50).setValue(feature.settings.debounceMs).setDynamicTooltip().onChange(async value => {
-      feature.settings.debounceMs = value; await feature.persist(); await feature.restart();
+      feature.settings.debounceMs = value;
+      if (feature.reconciler) feature.reconciler.debounceMs = value;
+      await feature.persist();
     }));
   new Setting(containerEl).setName('当前状态').setDesc(`${LABELS[feature.status] || feature.status}${feature.lastErrorCode ? ` · ${feature.lastErrorCode}` : ''}`)
     .addButton(button => button.setButtonText('重启监听').onClick(async () => { await feature.restart(); rerender(); }));
   new Setting(containerEl).setName('活动笔记补查').setDesc('秒；只检查当前打开的编辑笔记，0 为关闭。正在编辑时保留本地输入。')
     .addSlider(slider => slider.setLimits(0, 30, 1).setValue(feature.settings.activeCheckSeconds).setDynamicTooltip().onChange(async value => {
-      feature.settings.activeCheckSeconds = value; await feature.persist(); await feature.restart();
+      feature.settings.activeCheckSeconds = value;
+      feature.reschedule('_activeTimer');
+      await feature.persist();
     }));
   new Setting(containerEl).setName('全库兜底检查').setDesc('秒；完成一轮后再等待，0 为关闭。未变化的文件不重复更新索引。')
     .addSlider(slider => slider.setLimits(0, 600, 30).setValue(feature.settings.safetyScanSeconds).setDynamicTooltip().onChange(async value => {
-      feature.settings.safetyScanSeconds = value; await feature.persist(); await feature.restart();
+      feature.settings.safetyScanSeconds = value;
+      feature.reschedule('_safetyTimer');
+      await feature.persist();
     }));
   containerEl.createEl('p', { text: '正常按事件更新；漏通知时补查活动笔记并低频核对目录。启动、恢复和手动检查执行完整核对。' });
 }

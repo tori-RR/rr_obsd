@@ -71,7 +71,7 @@ function fixture({ active = { parent: { path: '/' } }, settings = {}, existing =
     icon: 'pen-box', opacity: 0, btnOpacity: 1, hoverBlend: 0.4, ...settings };
   const plugin = new FloatingNewNoteModule(host, options, async () => {});
   return { plugin, container, created, opened, folders, callbacks, options, workspace,
-    ready: () => ready(), click: () => container.querySelector('.fab-btn').click() };
+    ready: () => ready(), click: () => container.querySelector('.rr-fab-btn').click() };
 }
 
 test('same-level creation in the vault root does not fall back to New', async () => {
@@ -136,7 +136,7 @@ test('late layout-ready and workspace events cannot recreate buttons after unloa
 
 test('disabling or unloading only removes this module\'s own buttons', async () => {
   const f = fixture();
-  const foreign = f.container.createDiv({ cls: 'fab-container' });
+  const foreign = f.container.createDiv({ cls: 'rr-fab-container' });
   await f.plugin.onload();
   f.ready();
   const own = f.plugin.buttons.get(f.container);
@@ -157,7 +157,7 @@ test('closed leaves release their owned buttons and detached click handlers stay
   const f = fixture();
   await f.plugin.onload();
   f.ready();
-  const oldButton = f.container.querySelector('.fab-btn');
+  const oldButton = f.container.querySelector('.rr-fab-btn');
   f.workspace.getLeavesOfType = () => [];
   f.plugin.injectAll();
   assert.equal(f.container.children.length, 0);
@@ -171,7 +171,7 @@ test('detached buttons cannot create notes while the module remains enabled', as
   const f = fixture();
   await f.plugin.onload();
   f.ready();
-  const stale = f.container.querySelector('.fab-btn');
+  const stale = f.container.querySelector('.rr-fab-btn');
   f.workspace.getLeavesOfType = () => [];
   f.plugin.injectAll();
   await stale.click();
@@ -192,4 +192,18 @@ test('unload during creation prevents later create or open steps', async () => {
     assert.equal(f.created.length, 0);
     assert.equal(f.opened.length, 0);
   }
+});
+
+test('appearance updates the existing button without recreating it on resize', async () => {
+  const f = fixture();
+  await f.plugin.onload();
+  f.ready();
+  const button = f.container.querySelector('.rr-fab-btn');
+  f.options.fabSize = 72;
+  f.options.icon = 'star';
+  f.plugin.refreshStyles();
+  f.callbacks.get('resize')();
+  assert.equal(f.container.querySelector('.rr-fab-btn'), button);
+  assert.equal(button.icon, 'star');
+  assert.equal(button.parentElement.properties.get('--rr-fab-size'), '72px');
 });

@@ -259,7 +259,10 @@ test('settings apply immediately and the fallback helper path respects a custom 
   assert.equal(h.index.get('while-paused.md')?.content, 'pause fixture');
 
   await h.controls.get('合并变化的等待时间').change(750);
-  assert.equal(resumed.stopped, true);
+  assert.equal(resumed.stopped, false);
+  await h.controls.get('活动笔记补查').change(12);
+  await h.controls.get('全库兜底检查').change(60);
+  assert.equal(h.bridges.length, 2, 'interval changes keep the helper running');
   assert.equal(h.plugin.reconciler.debounceMs, 750);
   assert.equal(h.saved.at(-1).debounceMs, 750);
   h.bridges.at(-1).emit('message', { type: 'ready' });

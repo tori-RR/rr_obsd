@@ -318,3 +318,22 @@ test('late layout readiness and bridge shutdown cannot restart an unloaded modul
   assert.equal(bridges.length, 1);
   assert.equal(clock.tasks.size, 0);
 });
+
+test('interval edits keep the other timer and wait for the active job to finish', async t => {
+  const gate = deferred();
+  const { clock, module, settings, ready, calls } = await harness(t, { active: () => gate.promise });
+  await ready();
+  const safety = module._safetyTimer;
+  await clock.advance(5000);
+  settings.activeCheckSeconds = 2;
+  module.reschedule('_activeTimer');
+  assert.equal(clock.count(2000), 0);
+  gate.resolve();
+  await settle();
+  assert.equal(clock.count(2000), 1);
+  assert.equal(module._safetyTimer, safety);
+  settings.activeCheckSeconds = 0;
+  module.reschedule('_activeTimer');
+  await clock.advance(5000);
+  assert.equal(calls.active, 1);
+});

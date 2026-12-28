@@ -181,6 +181,13 @@ class VaultWatchModule {
     stopTimers(this);
   }
 
+  reschedule(key) {
+    if (!this.timersReady || this.runningTimers?.has(this[key])) return;
+    clearTimeout(this[key]);
+    this[key] = null;
+    this.startTimers(this.lifecycle);
+  }
+
   startTimers(lifecycle) {
     startTimers(this, lifecycle);
   }

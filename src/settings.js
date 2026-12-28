@@ -43,6 +43,10 @@ class RRObsdSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
+  hide() {
+    void this.plugin.writer?.flush();
+  }
+
   display() {
     const { containerEl, plugin } = this;
     const rerender = () => this.display();
@@ -53,7 +57,7 @@ class RRObsdSettingTab extends PluginSettingTab {
 
     containerEl.createEl('hr');
     containerEl.createEl('h2', { text: '悬浮新建笔记 · Floating New Note' });
-    plugin.fnn.renderSettings(containerEl, rerender);
+    plugin.fnn.renderSettings(containerEl);
 
     containerEl.createEl('hr');
     containerEl.createEl('h2', { text: 'NAS 原生监听 · Vault Watch' });

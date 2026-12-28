@@ -119,7 +119,7 @@ function renderSettings(feature, containerEl) {
 }
 
 function buildCustomFontRow(feature, containerEl) {
-  const datalistId = "trn-fonts-datalist";
+  const datalistId = "rr-trn-fonts-datalist";
   // 提前建 datalist 元素（挂在 containerEl 下，全局可引用）
   let datalist = containerEl.querySelector(`#${datalistId}`);
   if (!datalist) {
@@ -166,7 +166,7 @@ function buildCustomFontRow(feature, containerEl) {
       });
     // 加个 CSS class 以支持 loading 旋转动画
     if (btn.extraSettingsEl) {
-      btn.extraSettingsEl.classList.add("trn-font-refresh");
+      btn.extraSettingsEl.classList.add("rr-trn-font-refresh");
     }
   });
 
