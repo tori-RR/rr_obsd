@@ -25,8 +25,8 @@ function renderSettings(feature, containerEl, rerender = () => { containerEl.emp
   new Setting(containerEl).setName("启用悬浮按钮").setDesc("关闭后移除所有已注入的按钮").addToggle(
     (toggle) => toggle.setValue(settings.enabled).onChange(async (value) => {
       settings.enabled = value;
+      feature.syncEnabled();
       await feature.persist();
-      feature.injectAll();
     })
   );
   new Setting(containerEl).setName("目标文件夹模式").setDesc("同级目录：新建到当前活动笔记所在文件夹；固定文件夹：始终使用下方路径").addDropdown(

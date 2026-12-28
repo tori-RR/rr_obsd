@@ -54,20 +54,28 @@ function resizeAll(settings, root) {
 function startAutoSize(feature) {
   if (typeof document === "undefined") return;
   resizeAll(feature.settings);
-  let raf = 0;
+  const workspace = feature.host.app.workspace;
+  const active = () => feature.observer === observer && !feature.unloaded && feature.settings.enabled;
   const debounced = () => {
-    if (raf) return;
-    raf = requestAnimationFrame(() => { raf = 0; resizeAll(feature.settings); });
+    if (!active() || feature.frame) return;
+    feature.frame = requestAnimationFrame(() => {
+      if (!active()) return;
+      feature.frame = null;
+      resizeAll(feature.settings);
+    });
   };
-  feature.observer = new MutationObserver(debounced);
-  feature.observer.observe(document.body, { childList: true, subtree: true });
-  feature.host.registerEvent(feature.host.app.workspace.on("layout-change", debounced));
-  feature.host.registerEvent(feature.host.app.workspace.on("active-leaf-change", debounced));
-  feature.host.registerEvent(feature.host.app.workspace.on("resize", debounced));
+  const observer = feature.observer = new MutationObserver(debounced);
+  observer.observe(document.body, { childList: true, subtree: true });
+  feature.refs = ['layout-change', 'active-leaf-change', 'resize'].map(name => workspace.on(name, debounced));
 }
 
 function stopAutoSize(feature) {
-  if (feature.observer) { feature.observer.disconnect(); feature.observer = null; }
+  feature.observer?.disconnect();
+  feature.observer = null;
+  if (feature.frame) cancelAnimationFrame(feature.frame);
+  feature.frame = null;
+  for (const ref of feature.refs || []) feature.host.app.workspace.offref?.(ref);
+  feature.refs = [];
 }
 
 module.exports = { computeWidth, resizeAll, startAutoSize, stopAutoSize };

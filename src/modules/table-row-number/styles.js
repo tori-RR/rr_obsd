@@ -3,9 +3,10 @@
 const { resolveFontFamily } = require('./fonts');
 
 // Keep the dynamic stylesheet scoped to the enabled module.
-function applyStyle(settings) {
+function applyStyle(feature) {
+  const { settings } = feature;
   if (typeof document === "undefined") return;
-  removeStyle();
+  removeStyle(feature);
   if (!settings.enabled) return;
 
   const offset = settings.startFrom - 1;
@@ -75,12 +76,12 @@ function applyStyle(settings) {
 @keyframes trn-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
 `;
   document.head.appendChild(style);
+  feature.style = style;
 }
 
-function removeStyle() {
-  if (typeof document === "undefined") return;
-  const el = document.getElementById("table-row-number-style");
-  if (el) el.remove();
+function removeStyle(feature) {
+  feature.style?.remove();
+  feature.style = null;
 }
 
 module.exports = { applyStyle, removeStyle };

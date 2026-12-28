@@ -154,11 +154,12 @@ function buildCustomFontRow(feature, containerEl) {
         iconEl.classList.add("is-loading");
         try {
           const result = await detectSystemFonts();
+          if (feature.unloaded || !datalist.isConnected) return;
           feature._fontsCache = result;
           populateDatalist(datalist, result.families);
           new Notice(`已加载 ${result.families.length} 个字体（${result.source === "queryLocalFonts" ? "系统 API" : "探测法"}）`, 2000);
         } catch (e) {
-          new Notice("字体加载失败：" + e.message, 3000);
+          if (!feature.unloaded && datalist.isConnected) new Notice("字体加载失败：" + e.message, 3000);
         } finally {
           iconEl.classList.remove("is-loading");
         }

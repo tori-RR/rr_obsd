@@ -49,6 +49,7 @@ function fixture({ active = { parent: { path: '/' } }, settings = {}, existing =
   let ready;
   const workspace = {
     on: (event, callback) => { callbacks.set(event, callback); return { event }; },
+    offref: ref => callbacks.delete(ref.event),
     onLayoutReady: callback => { ready = callback; },
     getLeavesOfType: () => [{ containerEl: container }],
     getActiveFile: () => active,
@@ -119,8 +120,16 @@ test('late layout-ready and workspace events cannot recreate buttons after unloa
   await f.plugin.onload();
   f.plugin.onunload();
   f.ready();
-  f.callbacks.get('layout-change')();
-  f.callbacks.get('resize')();
+  assert.equal(f.callbacks.size, 0);
+  const loaded = fixture();
+  await loaded.plugin.onload();
+  loaded.ready();
+  const callbacks = [...loaded.callbacks.values()];
+  assert.equal(callbacks.length, 2);
+  loaded.plugin.onunload();
+  assert.equal(loaded.callbacks.size, 0);
+  for (const callback of callbacks) callback();
+  assert.equal(loaded.container.children.length, 0);
   assert.equal(f.container.children.length, 0);
   assert.equal(f.plugin.buttons.size, 0);
 });
@@ -156,4 +165,31 @@ test('closed leaves release their owned buttons and detached click handlers stay
   f.plugin.onunload();
   await oldButton.click();
   assert.deepEqual(f.created, []);
+});
+
+test('detached buttons cannot create notes while the module remains enabled', async () => {
+  const f = fixture();
+  await f.plugin.onload();
+  f.ready();
+  const stale = f.container.querySelector('.fab-btn');
+  f.workspace.getLeavesOfType = () => [];
+  f.plugin.injectAll();
+  await stale.click();
+  assert.equal(f.created.length, 0);
+});
+
+test('unload during creation prevents later create or open steps', async () => {
+  for (const step of ['createFolder', 'create']) {
+    const f = fixture({ active: null, existing: step === 'create' ? ['New'] : [] });
+    await f.plugin.onload();
+    f.ready();
+    let finish;
+    f.plugin.host.app.vault[step] = () => new Promise(resolve => { finish = resolve; });
+    const pending = f.click();
+    f.plugin.onunload();
+    finish({ path: 'New/Untitled.md' });
+    await pending;
+    assert.equal(f.created.length, 0);
+    assert.equal(f.opened.length, 0);
+  }
 });

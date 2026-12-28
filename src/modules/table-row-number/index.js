@@ -15,8 +15,8 @@ class TableRowNumberModule {
   }
 
   async onload() {
-    applyStyle(this.settings);
-    startAutoSize(this);
+    this.unloaded = false;
+    this.reapply();
     this.addRibbonToggle();
     this.host.addCommand({
       id: "toggle-table-row-number",
@@ -26,7 +26,8 @@ class TableRowNumberModule {
   }
 
   onunload() {
-    removeStyle();
+    this.unloaded = true;
+    removeStyle(this);
     stopAutoSize(this);
   }
 
@@ -48,16 +49,21 @@ class TableRowNumberModule {
   }
 
   async toggleEnabled() {
+    if (this.unloaded) return;
     this.settings.enabled = !this.settings.enabled;
     await this.persist();
+    if (this.unloaded) return;
     this.reapply();
     this.updateRibbonState();
     new Notice(this.settings.enabled ? "表格行号：已开启" : "表格行号：已关闭", 1500);
   }
 
   reapply() {
-    applyStyle(this.settings);
-    if (this.settings.enabled) resizeAll(this.settings);
+    if (this.unloaded) return;
+    applyStyle(this);
+    if (!this.settings.enabled) stopAutoSize(this);
+    else if (!this.observer) startAutoSize(this);
+    else resizeAll(this.settings);
   }
 
   renderSettings(containerEl) {

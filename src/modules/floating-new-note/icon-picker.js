@@ -61,12 +61,9 @@ class IconPicker {
     this.dropdownEl.style.display = "none";
     this.inputEl.addEventListener("focus", () => this.open());
     this.inputEl.addEventListener("input", () => this.filter());
-    this.inputEl.addEventListener("blur", () => {
-      setTimeout(() => this.close(), 200);
-    });
-    document.addEventListener("click", (e) => {
-      if (!wrapper.contains(e.target)) this.close();
-    });
+    this.inputEl.addEventListener("blur", () => this.close());
+    // Keep focus until the selected row receives its click. No global listener.
+    this.dropdownEl.addEventListener("mousedown", e => e.preventDefault());
   }
 
   updatePreview() {
@@ -109,6 +106,7 @@ class IconPicker {
         row.addClass("is-selected");
       }
       row.addEventListener("click", () => {
+        if (!this.container.isConnected) return;
         this.value = iconId;
         this.inputEl.value = iconId;
         this.updatePreview();

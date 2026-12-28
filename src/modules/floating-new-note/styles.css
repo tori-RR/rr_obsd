@@ -11,7 +11,7 @@
   width: var(--fab-zone, 120px);
   height: var(--fab-zone, 120px);
   z-index: 50;
-  pointer-events: auto;
+  pointer-events: none;
 
   display: flex;
   align-items: flex-end;
@@ -19,6 +19,7 @@
 }
 
 .fab-btn {
+  pointer-events: auto;
   width: var(--fab-size, 56px);
   height: var(--fab-size, 56px);
   border-radius: 50%;
@@ -40,11 +41,11 @@
               box-shadow 0.22s ease;
 }
 
-.fab-container:hover .fab-btn {
+.fab-container.rr-fab-near .fab-btn {
   opacity: var(--fab-hover-opacity, 0.4);
 }
 
-.fab-container:hover .fab-btn:hover {
+.fab-container .fab-btn:hover {
   opacity: var(--fab-active-opacity, 1);
   transform: scale(var(--fab-hover-scale, 1.12));
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);

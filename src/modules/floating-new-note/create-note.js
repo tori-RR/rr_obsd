@@ -1,6 +1,8 @@
 'use strict';
 
-async function createNote(app, settings) {
+const { Notice } = require('obsidian');
+
+async function createNote(app, settings, current) {
   // 目标目录：active 模式取当前活动笔记的同级目录，取不到时回退到固定文件夹
   // null 表示没有活动目录；空字符串表示有效的仓库根目录。
   let folder = null;
@@ -12,6 +14,7 @@ async function createNote(app, settings) {
   try {
     if (folder && !app.vault.getAbstractFileByPath(folder)) {
       await app.vault.createFolder(folder);
+      if (!current()) return;
     }
     let name = "Untitled";
     let i = 0;
@@ -21,9 +24,9 @@ async function createNote(app, settings) {
       name = `Untitled ${i}`;
     }
     const file = await app.vault.create(pathOf(name), "");
-    await app.workspace.getLeaf().openFile(file);
-  } catch (err) {
-    console.error("[FloatingNewNote] create failed:", err);
+    if (current()) await app.workspace.getLeaf().openFile(file);
+  } catch {
+    if (current()) new Notice("无法新建或打开笔记，请检查目标目录和写入权限。");
   }
 }
 

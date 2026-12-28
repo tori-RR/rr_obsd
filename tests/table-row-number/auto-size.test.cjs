@@ -31,3 +31,36 @@ test('the table module applies the configured counter and removes its stylesheet
   feature.onunload();
   assert.equal(style, null);
 });
+
+test('disabled tables do no work and unload cancels queued frames and saves', async () => {
+  let scans = 0, frames = 0, released = 0, styles = 0, finish;
+  const document = {
+    createElement: () => ({ remove() {} }), head: { appendChild() { styles++; } },
+    getElementById: () => null, querySelectorAll() { scans++; return []; },
+  };
+  const { TableRowNumberModule } = loadModule('table-row-number', { obsidian: { Notice: class {} } }, {
+    document, MutationObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame() { return ++frames; }, cancelAnimationFrame() { frames--; },
+  });
+  const events = new Map();
+  const host = { app: { workspace: { on(k, cb) { events.set(k, cb); return k; }, offref(k) { released++; events.delete(k); } } },
+    registerEvent() {}, addRibbonIcon() {}, addCommand() {} };
+  const feature = new TableRowNumberModule(host, { enabled: false }, () => new Promise(r => { finish = r; }));
+  await feature.onload();
+  assert.equal(scans, 0);
+  feature.settings.enabled = true;
+  feature.reapply();
+  events.get('resize')();
+  assert.equal(frames, 1);
+  feature.settings.enabled = false;
+  feature.reapply();
+  assert.equal(frames, 0);
+  assert.ok(released > 0);
+  const before = styles;
+  const pending = feature.toggleEnabled();
+  feature.onunload();
+  finish();
+  await pending;
+  assert.equal(styles, before);
+  assert.equal(events.size, 0);
+});

@@ -10,18 +10,37 @@ class FloatingNewNoteModule {
     this.settings = settings;
     this.persist = persist;
     this.buttons = new Map();
+    this.cleanup = new Map();
     this.unloaded = false;
   }
 
   async onload() {
     this.unloaded = false;
-    this.host.registerEvent(
-      this.host.app.workspace.on("layout-change", () => this.injectAll())
-    );
-    this.host.registerEvent(
-      this.host.app.workspace.on("resize", () => this.injectAll())
-    );
-    this.host.app.workspace.onLayoutReady(() => this.injectAll());
+    this.host.app.workspace.onLayoutReady(() => this.syncEnabled());
+  }
+
+  syncEnabled() {
+    if (this.unloaded) return;
+    const workspace = this.host.app.workspace;
+    if (!this.settings.enabled) {
+      this.releaseListeners();
+      this.removeAll();
+      return;
+    }
+    this.refs ??= ['layout-change', 'resize'].map(name => workspace.on(name, () => this.injectAll()));
+    this.injectAll();
+  }
+
+  releaseListeners() {
+    for (const ref of this.refs || []) this.host.app.workspace.offref?.(ref);
+    this.refs = null;
+  }
+
+  detach(container) {
+    this.cleanup.get(container)?.();
+    this.cleanup.delete(container);
+    this.buttons.get(container)?.remove();
+    this.buttons.delete(container);
   }
 
   injectAll() {
@@ -35,8 +54,7 @@ class FloatingNewNoteModule {
     const containers = new Set(leaves.map((leaf) => leaf.containerEl).filter(Boolean));
     for (const [container, fab] of this.buttons) {
       if (!containers.has(container)) {
-        fab.remove();
-        this.buttons.delete(container);
+        this.detach(container);
       }
     }
     for (const leaf of leaves) {
@@ -52,16 +70,36 @@ class FloatingNewNoteModule {
 
   inject(container) {
     if (this.unloaded || !this.settings.enabled) return;
-    this.buttons.get(container)?.remove();
+    this.detach(container);
     const fab = container.createDiv({ cls: "fab-container" });
     this.buttons.set(container, fab);
     const btn = fab.createDiv({ cls: "fab-btn" });
-    setIcon(btn, this.settings.icon);
-    btn.addEventListener("click", async (e) => {
+    const current = () => !this.unloaded && this.settings.enabled && this.buttons.get(container) === fab &&
+      fab.parentElement === container && container.isConnected !== false;
+    let creating = false;
+    const click = async e => {
       e.preventDefault();
       e.stopPropagation();
-      if (this.unloaded || !this.settings.enabled) return;
-      await createNote(this.host.app, this.settings);
+      if (creating || !current()) return;
+      creating = true;
+      try { await createNote(this.host.app, this.settings, current); }
+      finally { creating = false; }
+    };
+    // The zone is transparent to mouse input. Observe pointer motion on the pane.
+    const move = e => {
+      const box = container.getBoundingClientRect();
+      const size = this.settings.zoneSize;
+      fab.classList.toggle('rr-fab-near', e.clientX >= box.left && e.clientX <= box.left + size &&
+        e.clientY <= box.bottom && e.clientY >= box.bottom - size);
+    };
+    const leave = () => fab.classList.remove('rr-fab-near');
+    container.addEventListener('pointermove', move, { passive: true });
+    container.addEventListener('pointerleave', leave);
+    btn.addEventListener('click', click);
+    this.cleanup.set(container, () => {
+      container.removeEventListener?.('pointermove', move);
+      container.removeEventListener?.('pointerleave', leave);
+      btn.removeEventListener?.('click', click);
     });
     this.updateStyles(container);
   }
@@ -88,12 +126,12 @@ class FloatingNewNoteModule {
   }
 
   removeAll() {
-    for (const fab of this.buttons.values()) fab.remove();
-    this.buttons.clear();
+    for (const container of this.buttons.keys()) this.detach(container);
   }
 
   onunload() {
     this.unloaded = true;
+    this.releaseListeners();
     this.removeAll();
   }
 
