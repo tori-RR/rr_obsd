@@ -34,7 +34,7 @@ async function run(app, options) {
     return result;
   };
   const current = () => app.plugins.plugins.rr_obsd;
-  check(current()?.manifest.version === '0.4.2', 'Install the expected repair before testing.');
+  check(current()?.manifest.version === '0.5.0', 'Install the expected repair before testing.');
   const beforeLeaf = app.workspace.getMostRecentLeaf();
   const originalSettings = JSON.parse(JSON.stringify(current().settings));
   const restores = [];
@@ -112,7 +112,7 @@ async function run(app, options) {
       let applied = false;
       engine.handleEvent = function(event) { return owned(event.path) ? false : originalEvent.call(this, event); };
       refresh.request = function(relative) { if (!owned(relative)) return originalRequest.call(this, relative); };
-      refresh.refreshActive = async function() { const result = await originalActive.call(this); applied ||= result; return result; };
+      refresh.refreshActive = async function(...args) { const result = await originalActive.apply(this, args); applied ||= result; return result; };
       const restore = () => { engine.handleEvent = originalEvent; refresh.request = originalRequest; refresh.refreshActive = originalActive; };
       restores.push(restore);
       try {

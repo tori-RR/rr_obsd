@@ -541,9 +541,44 @@ test('one inventory per event batch and bounded parent checks for unchanged sibl
   await engine.rescan('safety');
   assert.deepEqual(applied, []);
   assert.ok(stats < 60, 'stable siblings should share ancestor checks');
-  lists = 0;
+  lists = stats = 0;
   for (const p of paths) if (p.endsWith('.md')) engine.handleEvent({ type: 'update', path: p });
   await engine.flush();
   assert.equal(lists, 1);
   assert.equal(applied.length, 32);
+  // 32 individual preflight stats, two shared two-level parent checks and
+  // 32 fresh three-level validations before the adapter.
+  assert.equal(stats, 32 + 4 + 32 * 3);
+});
+
+test('sibling preflight is bounded and a denied path prevents the entire event plan', async t => {
+  let active = 0, peak = 0, deny = false;
+  const { engine, root, applied } = await fixture(t, { fs: {
+    readdir: fs.readdir,
+    async lstat(name) {
+      active++;
+      peak = Math.max(peak, active);
+      try {
+        if (deny && name.endsWith('17.md')) throw fault('EACCES');
+        return await fs.lstat(name);
+      } finally { active--; }
+    },
+  } });
+  await engine.start();
+  await fs.mkdir(path.join(root, 'batch'));
+  for (let i = 0; i < 24; i++) {
+    const name = 'batch/' + i + '.md';
+    await fs.writeFile(path.join(root, name), 'fixture');
+    engine.handleEvent({ type: 'update', path: name });
+  }
+  deny = true;
+  await assert.rejects(engine.flush(), { code: 'EACCES' });
+  assert.deepEqual(applied, []);
+  assert.equal(active, 0);
+  assert.ok(peak > 1 && peak <= 16);
+  assert.equal(await engine.activeFileSignature('../escape.md'), false);
+  assert.equal(await engine.activeFileSignature('batch'), false);
+  assert.match(await engine.activeFileSignature('batch/1.md'), /^file:/);
+  engine.stop();
+  assert.equal(await engine.activeFileSignature('batch/1.md'), false);
 });

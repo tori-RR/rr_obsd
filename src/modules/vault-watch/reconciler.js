@@ -318,6 +318,13 @@ class Reconciler {
     await this.fs.readdir(this.root, { withFileTypes: true });
   }
 
+  async activeFileSignature(name) {
+    const relative = this._normalize(name);
+    if (!relative || !this.running || !this.online) return false;
+    const info = await this._pathInfo(relative);
+    return info.kind === 'file' ? info.signature : false;
+  }
+
   async _pathInfo(relative, parentChecked = false) {
     const segments = relative.split('/');
     let stat;
@@ -341,10 +348,10 @@ class Reconciler {
     return { kind: 'ignored' };
   }
 
-  async _snapshot(scope, epoch) {
+  async _snapshot(scope, epoch, parentChecked = false) {
     const snapshot = new Map();
     if (scope !== null) {
-      const info = await this._pathInfo(scope);
+      const info = await this._pathInfo(scope, parentChecked);
       if (!this._active(epoch)) return null;
       if (info.kind === 'ignored') return null;
       if (info.kind === 'missing') return snapshot;
@@ -552,14 +559,28 @@ class Reconciler {
     // Read every affected subtree before applying any of this batch. A denied
     // or disconnected subtree cannot produce a partial deletion plan.
     const plans = [];
-    for (const [scope, loaded] of scopes) {
-      const snapshot = await this._snapshot(scope, epoch);
+    const entries = [...scopes];
+    for (let i = 0; i < entries.length;) {
+      // Share one parent check for up to 16 consecutive siblings, keeping the
+      // plan in event order. Actual applies still validate the entire path.
+      const parent = path.posix.dirname(entries[i][0]);
+      let end = i + 1;
+      while (end < entries.length && end - i < 16 && path.posix.dirname(entries[end][0]) === parent) end++;
+      const batch = entries.slice(i, end);
+      i = end;
+      const checked = batch.length > 1 && parent !== '.' && (await this._pathInfo(parent)).kind === 'directory';
       if (!this._active(epoch)) return false;
-      if (snapshot === null) continue;
-      // Deletion events should still reach the host if it did not expose the
-      // old path in getLoadedPaths (for example an attachment cache entry).
-      if (!snapshot.size) loaded.add(scope);
-      plans.push({ snapshot, loaded });
+      const results = await Promise.allSettled(batch.map(([scope]) => this._snapshot(scope, epoch, checked)));
+      if (!this._active(epoch)) return false;
+      for (const [j, result] of results.entries()) {
+        if (result.status === 'rejected') throw result.reason;
+        const snapshot = result.value;
+        if (snapshot === null) continue;
+        const [scope, loaded] = batch[j];
+        // A deletion must reach the host even if its old entry is not listed.
+        if (!snapshot.size) loaded.add(scope);
+        plans.push({ snapshot, loaded });
+      }
     }
     await this._assertRoot();
     if (!this._active(epoch)) return false;

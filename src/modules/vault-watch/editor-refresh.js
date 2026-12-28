@@ -1,5 +1,8 @@
 'use strict';
 
+const LARGE_NOTE_BYTES = 1024 * 1024;
+const VERIFY_AFTER_MS = 30000;
+
 function clean(view) {
   return view.dirty === false && view.saving === false && view.editor?.cm?.composing === false &&
     view.editor.cm.state?.doc != null;
@@ -8,14 +11,15 @@ function clean(view) {
 // A view refresh is a read followed by a guarded host load, never editor.setValue.
 // Keeping this separate from the index queue makes the cancellation boundary explicit.
 class EditorRefresh {
-  constructor({ app, isCurrent = () => true, normalizePath = value => value,
+  constructor({ app, isCurrent = () => true, normalizePath = value => value, getSignature,
     onConflict = () => {}, onError = () => {}, delayMs = 300 }) {
-    Object.assign(this, { app, isCurrent, normalizePath, onConflict, onError, delayMs });
+    Object.assign(this, { app, isCurrent, normalizePath, getSignature, onConflict, onError, delayMs });
     this.online = false;
     this.stopped = false;
     this.epoch = 0;
     this.jobs = new Map();
     this.edits = new WeakMap();
+    this.verified = new WeakMap();
   }
 
   _active(epoch = this.epoch) {
@@ -30,6 +34,7 @@ class EditorRefresh {
 
   _invalidate() {
     ++this.epoch;
+    this.verified = new WeakMap();
     for (const job of this.jobs.values()) clearTimeout(job.timer);
     this.jobs.clear();
   }
@@ -94,12 +99,23 @@ class EditorRefresh {
     return Promise.all([...paths].map(relative => this.refreshNow(relative)));
   }
 
-  refreshActive() {
-    const relative = this.app.workspace.getMostRecentLeaf?.()?.view?.file?.path;
-    return relative ? this.refreshNow(relative) : Promise.resolve(false);
+  refreshActive({ periodic = false } = {}) {
+    const view = this.app.workspace.getMostRecentLeaf?.()?.view;
+    const key = this._path(view?.file?.path);
+    if (!key || !this._active()) return Promise.resolve(false);
+    const pending = this.jobs.get(key);
+    // file-open and active-leaf-change often arrive together. Never let a
+    // periodic check consume a pending file notification or manual refresh.
+    if (pending?.running && (periodic || (pending.activeView === view && pending.activeFile === view.file &&
+        pending.activeEditor === view.editor))) return pending.promise;
+    if (pending) return this.refreshNow(key);
+    const job = this._job(key);
+    if (!job) return Promise.resolve(false);
+    if (!periodic) Object.assign(job, { activeView: view, activeFile: view.file, activeEditor: view.editor });
+    return this._run(job, periodic);
   }
 
-  _run(job) {
+  _run(job, periodic = false) {
     job.running = true;
     job.promise = (async () => {
       let applied = false;
@@ -108,7 +124,8 @@ class EditorRefresh {
           job.again = false;
           const version = job.version;
           applied = await this._refresh(job.path, () => this._active(job.epoch) &&
-            this.jobs.get(job.path) === job && job.version === version) || applied;
+            this.jobs.get(job.path) === job && job.version === version, periodic) || applied;
+          periodic = false;
         } while (job.again && this._active(job.epoch) && this.jobs.get(job.path) === job);
       } catch (error) {
         if (this._active(job.epoch)) this.onError({ code: error.code || 'EDITOR_REFRESH_FAILED' });
@@ -121,11 +138,31 @@ class EditorRefresh {
     return job.promise;
   }
 
-  async _refresh(relative, current) {
+  async _refresh(relative, current, periodic) {
     if (!current()) return false;
     const file = this.app.vault.getAbstractFileByPath(relative);
     if (!file || file.children || file.deleted) return false;
-    const snapshots = this._views(relative).filter(view => view.file === file && typeof view.setData === 'function')
+    let views = this._views(relative);
+    let signature;
+    // A parent-chain stat can cost more than reading a short note over SMB.
+    // Only the large, single-view timer path may reuse a verified comparison.
+    if (periodic && this.getSignature && file.stat?.size >= LARGE_NOTE_BYTES && views.length === 1) {
+      const view = views[0], editor = view.editor;
+      const edit = this.edits.get(editor), doc = editor.cm?.state?.doc;
+      signature = await this.getSignature(relative);
+      if (signature === false || !current() || file.deleted || file.path !== relative ||
+          this.app.vault.getAbstractFileByPath(relative) !== file) return false;
+      views = this._views(relative);
+      if (views.length !== 1 || views[0] !== view || view.file !== file || view.editor !== editor ||
+          this.edits.get(editor) !== edit || editor.cm?.state?.doc !== doc ||
+          this.app.workspace.getMostRecentLeaf?.()?.view !== view) return false;
+      const cached = this.verified.get(view.editor);
+      if (signature && cached?.signature === signature && cached.file === file && cached.view === view &&
+          clean(view) && cached.doc === view.editor.cm.state.doc && cached.baseline === view.lastSavedData &&
+          cached.edit === (this.edits.get(view.editor) || 0) && performance.now() < cached.expires) return false;
+    }
+    for (const view of views) this.verified.delete(view.editor);
+    const snapshots = views.filter(view => view.file === file && typeof view.setData === 'function')
       .map(view => ({ view, editor: view.editor, baseline: view.lastSavedData,
         text: view.editor.getValue(), clean: clean(view),
         edit: this.edits.get(view.editor) || 0, doc: view.editor.cm?.state?.doc }));
@@ -153,7 +190,13 @@ class EditorRefresh {
         this.app.vault.getAbstractFileByPath(relative) === file && s.view.file === file &&
         s.view.editor === s.editor && this._views(relative).includes(s.view);
       if (!attached()) return applied;
-      if (s.editor.getValue() === fresh) continue;
+      if (s.editor.getValue() === fresh) {
+        if (signature && s.baseline === fresh) {
+          this.verified.set(s.editor, { file, view: s.view, doc: s.doc, baseline: s.baseline,
+            edit: s.edit, signature, expires: performance.now() + VERIFY_AFTER_MS });
+        }
+        continue;
+      }
       const selections = s.editor.listSelections?.();
       const scroll = s.editor.getScrollInfo?.();
       if (!attached() || !unchanged(s, s.baseline)) return applied;

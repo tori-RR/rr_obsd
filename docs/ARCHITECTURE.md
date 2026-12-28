@@ -54,6 +54,8 @@ Paths retain their real filename case and are supplied separately in Obsidian's 
 
 File events are debounced into one work queue. Each batch partitions one inventory by the outermost affected paths. Periodic checks inspect up to 16 sibling files after validating the parent chain. Any file requiring reconciliation gets a fresh full path check. Directory events include descendants because native notifications need not enumerate every child of a renamed directory. Startup, reconnect, overflow and manual requests force a complete reconciliation. A directory changing during enumeration can request a bounded retry.
 
+Event planning also checks up to 16 consecutive siblings together. It validates the shared parent chain first, settles outstanding reads on error and keeps the original event order. Actual adapter updates remain serialized, with a fresh full path check per entry.
+
 The periodic safety scan defaults to **180 seconds after the previous scheduled scan finishes**. Its interval is configurable, and zero disables it. It enumerates the vault but applies only entries whose metadata changed, are absent, or are missing from the loaded index. This avoids repeatedly sending unchanged files through the host adapter. Metadata comparison is an optimization, not content hashing: a change that preserves compared metadata can require an event or a forced manual scan.
 
 At most one full scan is in flight and one follow-up request is retained. Concurrent requests are coalesced; a forced manual/recovery request cannot be weakened into a metadata-only periodic request. A slow scan must not create an unbounded backlog.
@@ -67,6 +69,8 @@ The host integration uses `adapter.queue` and `adapter.reconcileFile` to update 
 ## Open-note refresh
 
 The index and the visible editor can become stale independently. Content-change events schedule refreshes per open file, so an event for one note does not discard another note's pending refresh. A separate check **defaults to 5 seconds and inspects only the current active Markdown note**. Its interval is configurable, and zero disables it. It does not enumerate the vault or periodically read every open note.
+
+Only a timer check of a single source view at least 1 MiB in size can reuse a clean disk comparison. A weak entry keyed by editor binds the saved baseline, file, view, document, edit version and metadata signature. The first check after 30 seconds reads the full content again even if the signature matches. Loss of connectivity invalidates the entries. Focus requests on the same editor share an in-flight focus read. Explicit refreshes and native events still supersede a pending read and bypass reuse.
 
 The editor refresh captures the view, file and editor identities, the saved-content baseline and an edit-version marker before asynchronous disk access. It checks dirty/saving state and available host baseline information, including `lastSavedData`, and verifies the identities, baseline, edit version and plugin lifecycle again before applying the result. A switch to another note, typing during the read, save in progress or lifecycle change invalidates that attempt.
 

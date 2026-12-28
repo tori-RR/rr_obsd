@@ -98,6 +98,7 @@ class VaultWatchModule {
     const helperPath = path.join(root, this.host.manifest.dir || normalizePath(`${this.host.app.vault.configDir}/plugins/${this.host.manifest.id}`), 'native', 'watch.ps1');
     const isCurrent = () => !this.unloaded && lifecycle === this.lifecycle;
     const refresh = new EditorRefresh({ app: this.host.app, isCurrent, normalizePath,
+      getSignature: name => engine.activeFileSignature(name),
       onConflict: () => {
         if (!isCurrent()) return;
         this.conflictCount++;

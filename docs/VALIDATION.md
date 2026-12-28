@@ -1,5 +1,31 @@
 # Validation
 
+## 0.5.0 — TrueNAS SMB and Windows (2026-12-28)
+
+Compared 0.4.2 at `313f239` with the working changes in this 0.5.0 commit. Excluded unrelated AGENTS.md edits and test files. The tested 0.5.0 main.js SHA-256 was `cde3eb9a3cedf0743b5beb09d76c38d921f7dfae6157d01d4bf0e7d1f17a740c`. Windows host tests with Node.js 26.13.1 passed 123/123, including PowerShell and Junction checks. The ZIP contains 15 files including the native helper.
+
+### Workload and observations
+
+An isolated Obsidian 1.16.2 profile opened the same disposable SMB vault for both versions. The vault contained 25 groups with one nested folder and 20 generated Markdown files of approximately 4 KiB each, plus a short active note and a 2 MiB ASCII note (552 entries). The native helper and real Obsidian adapter ran on Windows. No personal notes were used.
+
+| Measurement | 0.4.2 | 0.5.0 |
+| --- | ---: | ---: |
+| 24 idle checks at 5 s intervals, observed long-note reads | 24 / 48 MiB | 5 / 10 MiB |
+| Idle check median / p95 | 6.65 / 36.3 ms | 1.60 / 37.6 ms |
+| 12 pairs of simultaneous focus refreshes, reads | 24 | 12 |
+| 100 queued updates, median / lstat calls | 393.5 ms / 600 | 260.9 ms / 420 |
+| 500 queued updates, median / lstat calls | 1675.7 ms / 3000 | 1266.9 ms / 2100 |
+| 100 real writes through last confirmed index entry, median | 1221 ms | 1097 ms |
+| 500 real writes through last confirmed index entry, median | 5870 ms | 5526 ms |
+| 10 single writes to visible editor text, median / p95 | 271.5 / 275.3 ms | 272.8 / 340.1 ms |
+
+- With normal plugin timers suspended, the harness invoked the active check 24 times, waiting five seconds after each completion. It counted all host `vault.read` calls for the long note. Four of the five candidate reads fell inside timed checks (1, 7, 13 and 19). The other read was outside a check. Bytes describe logical reads only. A separate short nested note sample took 0.7 ms to read versus 3.2 ms for a full parent-chain check, motivating the conservative 1 MiB cutoff.
+- Queued updates injected sibling events and flushed the queue immediately, retaining real metadata I/O and host index updates. After one warm-up, medians used five runs of 100 or three of 500, baseline first. Stable safety scans kept 752 stat calls and 52 directory reads. Their seven-run medians were 228.1 and 183.6 ms. Manual scans kept 1652 stat calls and 52 directory reads. No full-scan speedup is inferred.
+- Real bursts ran candidate first, then baseline. A Windows SMB writer used eight concurrent filesystem writes, varying file size per round. Timings include writes, notification delivery, debounce and adapter work. Every target had a native event and a confirmed matching index entry in all three rounds at each size. For 500 files the candidate ranged from 4528 to 6378 ms versus 5688 to 5958 ms before. Network and cache variance matter. Single-write timings polled editor text and DOM every 10 ms. No improvement was established for single-note latency or tail latency.
+- The scoped live script passed 9/9 on SMB, covering external edits, missed notifications, file switching, pending edits, pause, reload, folder changes and sibling creation. An initial attempt using the local-disk stale-view option timed out waiting for Obsidian's own reload. With that option off, the actual timer recovered the change while plugin events were suppressed. Both runs removed their scratch subtrees.
+- A separate 2 MiB active note test suppressed plugin notifications. With the normal signature the new editor text and DOM appeared in 5.086 s. With a deliberately fixed signature and an equal-length second edit they appeared in 30.101 s. Both updates were observed on the actual five-second timer.
+- No NAS-local or Linux/NFS writer, production disconnect, hardware IME, concurrent multi-client merge or personal-vault deployment was exercised.
+
 ## 0.4.2 diagnostics checks (2026-12-28)
 
 Windows, Node.js 26.13.1, base `035f483` plus the 0.4.2 changes in this commit. The unrelated AGENTS.md edits and disposable test harness were excluded. Tested main.js SHA-256 `f12a3356ccdd31433feae123eb2ab5c2f490f4381c9a7c7cb0410fb04206e7cb`.

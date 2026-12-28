@@ -304,6 +304,96 @@ test('unchanged disk content causes no editor rewrite or scroll change', async t
   assert.deepEqual(f.entries[0].scrollCalls, []);
 });
 
+function largeNote(t) {
+  const f = fixture(t);
+  f.index.get('A.md').stat = { size: 2 * 1024 * 1024 };
+  f.refresh.getSignature = async () => 'unchanged';
+  f.setRead(async () => 'original');
+  f.check = () => f.refresh.refreshActive({ periodic: true });
+  return f;
+}
+
+test('a verified large note skips idle reads but checks content again after 30 seconds', async t => {
+  const f = largeNote(t);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  await f.check();
+  f.setRead(async () => 'replaced');
+  for (now = 5000; now < 30000; now += 5000) await f.check();
+  assert.equal(f.reads.length, 1);
+  await f.check();
+  assert.equal(f.reads.length, 2);
+  assert.equal(f.entries[0].editor.value, 'replaced');
+});
+
+test('metadata changes, edits, changed documents and reconnect invalidate idle comparisons', async t => {
+  for (const mode of ['metadata', 'edit', 'doc', 'reconnect', 'dirty', 'missing', 'focus', 'manual', 'split']) {
+    const f = largeNote(t);
+    await f.check();
+    const { view, editor } = f.entries[0];
+    if (mode === 'metadata') f.refresh.getSignature = async () => 'changed';
+    if (mode === 'missing') f.refresh.getSignature = async () => null;
+    if (mode === 'edit') f.refresh.markEdited(editor);
+    if (mode === 'doc') editor.cm.state.doc = {};
+    if (mode === 'reconnect') { f.refresh.setOnline(false); f.refresh.setOnline(true); }
+    if (mode === 'dirty') view.dirty = true;
+    if (mode === 'split') f.leaves.push({ view: makeView(view.file).view });
+    if (mode === 'focus') await f.refresh.refreshActive();
+    else if (mode === 'manual') await f.refresh.refreshNow('A.md');
+    else await f.check();
+    assert.equal(f.reads.length, 2, mode);
+  }
+});
+
+test('a short note uses direct reads and an ignored large path is never followed', async t => {
+  const f = largeNote(t);
+  f.refresh.getSignature = async () => false;
+  await f.check();
+  assert.equal(f.reads.length, 0);
+  f.index.get('A.md').stat.size = 4096;
+  await f.check();
+  assert.equal(f.reads.length, 1);
+});
+
+test('switching, typing or stopping during a stat cancels that periodic read', async t => {
+  for (const mode of ['switch', 'type', 'stop']) {
+    const f = largeNote(t), gate = deferred();
+    f.refresh.getSignature = () => gate.promise;
+    const pending = f.check();
+    if (mode === 'type') f.refresh.markEdited(f.entries[0].editor);
+    if (mode === 'switch') f.setActive(null);
+    if (mode === 'stop') f.refresh.stop();
+    gate.resolve('old');
+    await pending;
+    assert.equal(f.reads.length, 0);
+  }
+});
+
+test('focus events share a read but a newer file notification still forces a follow-up', async t => {
+  const f = largeNote(t), gate = deferred();
+  f.setRead(() => gate.promise);
+  const first = f.refresh.refreshActive(), duplicate = f.refresh.refreshActive();
+  assert.equal(first, duplicate);
+  f.setRead(async () => 'new');
+  f.refresh.request('A.md');
+  gate.resolve('obsolete');
+  await first;
+  assert.equal(f.reads.length, 2);
+  assert.deepEqual(f.entries[0].calls, [['new', false]]);
+});
+
+test('a file event superseding a periodic stat bypasses the signature shortcut', async t => {
+  const f = largeNote(t), gate = deferred();
+  await f.check();
+  f.refresh.getSignature = () => gate.promise;
+  const pending = f.check();
+  f.setRead(async () => 'fresh');
+  f.refresh.request('A.md');
+  gate.resolve('unchanged');
+  await pending;
+  assert.equal(f.entries[0].editor.value, 'fresh');
+});
+
 test('a read failure preserves editor contents and is reported through onError', async t => {
   const f = fixture(t);
   f.setRead(async () => { throw new Error('SMB unavailable'); });
