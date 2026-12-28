@@ -13,7 +13,7 @@ function deferred() {
 function makeView(file, value = 'original') {
   const calls = [], scrollCalls = [], selectionCalls = [];
   const editor = {
-    value,
+    value, cm: { composing: false, state: { doc: {} } },
     getValue() { return this.value; },
     setValue() { assert.fail('refresh must use view.setData, not editor.setValue'); },
     getScrollInfo: () => ({ left: 17, top: 143, height: 500, clientHeight: 250 }),
@@ -391,4 +391,32 @@ test('input synchronously triggered in a second split by the first host load is 
   assert.equal(first.editor.value, 'external update');
   assert.equal(second.editor.value, 'new input in second split');
   assert.deepEqual(second.calls, []);
+});
+
+test('missing host safety signals before or after reading prevent a load', async t => {
+  for (const key of ['dirty', 'saving', 'cm']) {
+    for (const when of ['before', 'during']) {
+      const f = fixture(t), { view, editor, calls } = f.entries[0];
+      const drop = () => { delete (key === 'cm' ? editor : view)[key]; };
+      if (when === 'before') drop();
+      f.setRead(async () => { drop(); return 'disk'; });
+      assert.equal(await f.refresh.refreshActive(), false);
+      assert.equal(calls.length, 0);
+    }
+  }
+});
+
+test('reentrant edits or an ineffective setter never advance the saved baseline', async t => {
+  for (const mode of ['edit', 'noop', 'fallback']) {
+    const f = fixture(t), { view, editor } = f.entries[0];
+    let fallbacks = 0;
+    view.setData = () => {
+      if (mode === 'edit') { editor.value = 'input'; view.dirty = true; f.refresh.markEdited(editor); }
+    };
+    view.setViewData = value => { fallbacks++; if (mode !== 'noop') editor.value = value; };
+    assert.equal(await f.refresh.refreshActive(), mode === 'fallback');
+    assert.equal(fallbacks, mode === 'edit' ? 0 : 1);
+    assert.equal(editor.value, { edit: 'input', noop: 'original', fallback: 'external update' }[mode]);
+    assert.equal(view.lastSavedData, mode === 'fallback' ? 'external update' : 'original');
+  }
 });

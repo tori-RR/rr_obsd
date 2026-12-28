@@ -26,3 +26,15 @@ test('a disconnect or unload cancels an operation already waiting in Obsidian qu
 test('missing internal adapter API fails explicitly', () => {
   assert.throws(() => createApplyPath({}, value => value), /required file adapter/);
 });
+
+test('index confirmation accepts rounded Windows timestamps but rejects stale metadata', async () => {
+  const entry = { stat: { size: 3, mtime: 101 } };
+  const adapter = { getBasePath() {}, queue: fn => fn(), reconcileFile: async () => {} };
+  const apply = createApplyPath(adapter, p => p, () => true, () => {}, () => entry);
+  const context = { isCurrent: () => true, info: { kind: 'file', size: 3, mtimeMs: 100.65 } };
+  assert.equal(await apply('a.md', context), true);
+  entry.stat.size = 1;
+  assert.equal(await apply('a.md', context), false);
+  entry.stat = { size: 3, mtime: 99 };
+  assert.equal(await apply('a.md', context), false);
+});

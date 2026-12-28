@@ -308,7 +308,7 @@ class Reconciler {
     if (kind !== 'ignored') {
       const metadata = [stat.mtimeMs, stat.ctimeMs, stat.size];
       const signature = metadata.every(Number.isFinite) ? `${kind}:${metadata.join(':')}` : null;
-      return { kind, signature };
+      return { kind, signature, mtimeMs: stat.mtimeMs, size: stat.size };
     }
     return { kind: 'ignored' };
   }
@@ -375,8 +375,7 @@ class Reconciler {
       const info = await this._pathInfo(relative); // permission/network errors are not absence
       if (!this._active(epoch)) return;
       if (info.kind === 'ignored') continue;
-      await this.applyPath(relative, { isCurrent: () => this._active(epoch) });
-      if (this._active(epoch)) this._remember(relative, info);
+      await this._apply(relative, info, epoch);
     }
     for (const relative of present) {
       if (!this._active(epoch)) return;
@@ -388,9 +387,20 @@ class Reconciler {
       if (!this._active(epoch)) return;
       if (!force && loaded.has(relative) && info.signature !== null &&
         info.signature !== undefined && this._observed.get(relative) === info.signature) continue;
-      await this.applyPath(relative, { isCurrent: () => this._active(epoch) });
-      if (this._active(epoch)) this._remember(relative, info);
+      await this._apply(relative, info, epoch);
     }
+  }
+
+  async _apply(relative, info, epoch) {
+    // A forced update can fail even when the old and new signatures match.
+    this._observed.delete(relative);
+    const confirmed = await this.applyPath(relative, { info, isCurrent: () => this._active(epoch) });
+    if (!this._active(epoch)) return;
+    if (confirmed === false) {
+      this._status({ state: 'error', code: 'INDEX_UPDATE_UNCONFIRMED' });
+      return;
+    }
+    this._remember(relative, info);
   }
 
   _remember(relative, info) {

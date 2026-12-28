@@ -89,7 +89,8 @@ class VaultWatchModule {
     let engineStarted = false;
     const engine = new Reconciler({ root, debounceMs: this.settings.debounceMs,
       getLoadedPaths: () => this.host.app.vault.getAllLoadedFiles().map(file => file.path).filter(p => p && p !== '/'),
-      applyPath: createApplyPath(adapter, normalizePath, isCurrent, relative => { this.changeCount++; refresh.request(relative); }),
+      applyPath: createApplyPath(adapter, normalizePath, isCurrent, relative => { this.changeCount++; refresh.request(relative); },
+        path => this.host.app.vault.getAbstractFileByPath?.(path)),
       onStatus: info => {
         if (isCurrent()) this.setStatus(info.state, info.code || info.errorCode || '');
       }

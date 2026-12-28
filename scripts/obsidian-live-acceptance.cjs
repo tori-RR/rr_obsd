@@ -96,7 +96,7 @@ async function run(app, options) {
       check(leaf !== beforeLeaf, 'A separate test tab is required.');
       await open(A);
     });
-    await record('focused editor and rendered DOM show an external SMB edit', async () => {
+    await record('focused editor and rendered DOM show an external edit', async () => {
       const view = await open(A);
       const expected = '# Test A\n\nEXTERNAL_REFRESH_VISIBLE.\n';
       await fs.writeFile(absolute(A), expected);
@@ -118,9 +118,25 @@ async function run(app, options) {
       try {
         const view = await open(A);
         await sleep(500);
+        const previous = view.editor.getValue();
+        if (options.recreateStaleView) module.stopTimers();
         const expected = '# Test A\n\nFALLBACK_REFRESH_VISIBLE.\n';
         await fs.writeFile(absolute(A), expected);
+        if (options.recreateStaleView) {
+          // On local disks Obsidian's own watcher usually wins. Recreate a clean
+          // stale view only on the disposable note and verify disk stayed fresh.
+          await until(() => view.editor.getValue() === expected && view.lastSavedData === expected, 'host reload');
+          check(view.file?.path === A && view.dirty === false && view.saving === false &&
+            view.editor.cm?.composing === false, 'Refuse to prepare a busy or unrelated view.');
+          view.setData(previous, false);
+          view.lastSavedData = previous;
+          check(view.editor.getValue() === previous && !view.dirty, 'Could not prepare a clean stale view.');
+          applied = false;
+          report.recreatedStaleView = true;
+          module.startTimers(module.lifecycle);
+        }
         await until(() => applied && view.editor.getValue() === expected, 'active fallback application', 20000);
+        check(await fs.readFile(absolute(A), 'utf8') === expected, 'Fallback changed disk contents.');
       } finally { restore(); }
     });
     await record('switching A to B while a real view read is pending preserves B', async () => {

@@ -1,5 +1,10 @@
 'use strict';
 
+function clean(view) {
+  return view.dirty === false && view.saving === false && view.editor?.cm?.composing === false &&
+    view.editor.cm.state?.doc != null;
+}
+
 // A view refresh is a read followed by a guarded host load, never editor.setValue.
 // Keeping this separate from the index queue makes the cancellation boundary explicit.
 class EditorRefresh {
@@ -122,9 +127,9 @@ class EditorRefresh {
     if (!file || file.children || file.deleted) return false;
     const snapshots = this._views(relative).filter(view => view.file === file && typeof view.setData === 'function')
       .map(view => ({ view, editor: view.editor, baseline: view.lastSavedData,
-        text: view.editor.getValue(), dirty: !!view.dirty, saving: !!view.saving, composing: !!view.editor.cm?.composing,
+        text: view.editor.getValue(), clean: clean(view),
         edit: this.edits.get(view.editor) || 0, doc: view.editor.cm?.state?.doc }));
-    if (!snapshots.length) return false;
+    if (!snapshots.length || snapshots.length !== this._views(relative).length) return false;
     const fresh = await this.app.vault.read(file);
     if (!current() || file.deleted || file.path !== relative ||
       this.app.vault.getAbstractFileByPath(relative) !== file) return false;
@@ -132,10 +137,10 @@ class EditorRefresh {
     const valid = snapshots.filter(s => currentViews.has(s.view) && s.view.file === file && s.view.editor === s.editor);
     if (!valid.length || currentViews.size !== snapshots.length || valid.length !== snapshots.length) return false;
     // One dirty view of a shared document is enough to defer the whole document.
-    const conflicted = valid.some(s => s.dirty || s.saving || s.composing || s.editor.cm?.composing || s.view.dirty || s.view.saving ||
-      typeof s.baseline !== 'string' || s.text !== s.baseline || s.view.lastSavedData !== s.baseline ||
-      s.editor.getValue() !== s.text || (this.edits.get(s.editor) || 0) !== s.edit ||
-      (s.doc && s.editor.cm?.state?.doc !== s.doc));
+    const unchanged = (s, baseline) => s.clean && clean(s.view) && typeof s.baseline === 'string' &&
+      s.text === s.baseline && s.view.lastSavedData === baseline && s.editor.getValue() === s.text &&
+      (this.edits.get(s.editor) || 0) === s.edit && s.editor.cm.state.doc === s.doc;
+    const conflicted = valid.some(s => !unchanged(s, s.baseline));
     if (conflicted) {
       if (valid.some(s => typeof s.baseline === 'string' && fresh !== s.baseline && fresh !== s.editor.getValue())) {
         this.onConflict({ path: relative, code: 'LOCAL_EDITS_PRESERVED' });
@@ -144,28 +149,29 @@ class EditorRefresh {
     }
     let applied = false;
     for (const s of valid) {
-      if (!current() || s.view.file !== file || s.view.editor !== s.editor) return applied;
+      const attached = () => current() && !file.deleted && file.path === relative &&
+        this.app.vault.getAbstractFileByPath(relative) === file && s.view.file === file &&
+        s.view.editor === s.editor && this._views(relative).includes(s.view);
+      if (!attached()) return applied;
       if (s.editor.getValue() === fresh) continue;
-      // A host event from updating another split can synchronously edit this one.
-      if (s.view.dirty || s.view.saving || s.editor.cm?.composing || s.view.lastSavedData !== s.baseline ||
-        s.editor.getValue() !== s.text || (this.edits.get(s.editor) || 0) !== s.edit ||
-        (s.doc && s.editor.cm?.state?.doc !== s.doc)) return applied;
       const selections = s.editor.listSelections?.();
       const scroll = s.editor.getScrollInfo?.();
-      const previousBaseline = s.view.lastSavedData;
-      // Match the host's clean external-load baseline; its mode setter uses a
-      // host "set" transaction, avoiding a user edit/autosave feedback loop.
-      s.view.lastSavedData = fresh;
-      try {
-        s.view.setData(fresh, false);
-        if (!current() || s.view.file !== file || s.view.editor !== s.editor) return true;
-        if (s.editor.getValue() !== fresh && typeof s.view.setViewData === 'function') s.view.setViewData(fresh, false);
-      } catch (error) {
-        s.view.lastSavedData = previousBaseline;
-        throw error;
+      if (!attached() || !unchanged(s, s.baseline)) return applied;
+
+      // A setter can synchronously trigger another plugin, edit or switch.
+      // Only retry a true no-op. Never publish an unverified saved baseline.
+      s.view.setData(fresh, false);
+      if (!attached()) return applied;
+      if (s.editor.getValue() !== fresh && unchanged(s, s.baseline) && typeof s.view.setViewData === 'function') {
+        s.view.setViewData(fresh, false);
       }
+      if (!attached() || !clean(s.view) || s.editor.getValue() !== fresh ||
+          (s.view.lastSavedData !== s.baseline && s.view.lastSavedData !== fresh)) {
+        if (attached()) this.onError({ code: 'EDITOR_LOAD_UNCONFIRMED' });
+        return applied;
+      }
+      s.view.lastSavedData = fresh;
       applied = true;
-      if (!current() || s.view.file !== file || s.view.editor !== s.editor) return applied;
       if (selections?.length && s.editor.setSelections) {
         const lines = fresh.split(/\r?\n/);
         const clamp = position => {

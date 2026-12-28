@@ -46,6 +46,7 @@ async function createHarness(t, { manifestDir, configDir = '.obsidian', stored =
       return {
         isDirectory: () => value.kind === 'directory',
         isFile: () => value.kind === 'file',
+        mtimeMs: 1, ctimeMs: 1, size: value.content?.length ?? 0,
         isSymbolicLink: () => false,
       };
     },
@@ -101,7 +102,10 @@ async function createHarness(t, { manifestDir, configDir = '.obsidian', stored =
     },
   };
   const app = {
-    vault: { adapter, configDir, getAllLoadedFiles: () => [{ path: '/' }, ...[...index.keys()].map((key) => ({ path: key }))] },
+    vault: { adapter, configDir, getAbstractFileByPath: key => {
+      const entry = index.get(key);
+      return entry && (entry.kind === 'directory' ? { children: [] } : { stat: { size: entry.content.length, mtime: 1 } });
+    }, getAllLoadedFiles: () => [{ path: '/' }, ...[...index.keys()].map((key) => ({ path: key }))] },
     workspace: { onLayoutReady(callback) { ready = callback; } },
   };
   class FakeHost {
@@ -301,4 +305,20 @@ test('an unsupported host adapter reports incompatibility without starting a nat
   assert.equal(h.bridges.length, 0);
   assert.equal(h.plugin.status, 'error');
   assert.ok(h.notices.some((message) => message.includes('不兼容')));
+});
+
+test('silent adapter failure on an indexed file is retried on the next safety scan', async t => {
+  const h = await createHarness(t);
+  h.put('entry.md', 'old');
+  const bridge = await h.launch();
+  const engine = h.plugin.reconciler;
+  h.put('entry.md', 'longer');
+  const apply = h.adapter.reconcileFile;
+  h.adapter.reconcileFile = async () => {};
+  bridge.emit('message', { type: 'change', kind: 'update', path: 'entry.md' });
+  await engine.flush();
+  assert.equal(engine._observed.has('entry.md'), false);
+  h.adapter.reconcileFile = apply;
+  await engine.rescan('safety');
+  assert.equal(h.index.get('entry.md').content, 'longer');
 });
