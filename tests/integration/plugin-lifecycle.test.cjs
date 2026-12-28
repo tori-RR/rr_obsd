@@ -325,3 +325,76 @@ test('silent adapter failure on an indexed file is retried on the next safety sc
   await engine.rescan('safety');
   assert.equal(h.index.get('entry.md').content, 'longer');
 });
+
+test('manual partial result survives unrelated events and retries only the unconfirmed path', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const h = await createHarness(t);
+  const bridge = await h.launch();
+  h.put('bad.md', 'before');
+  h.put('good.md', 'ok');
+  const original = h.adapter.reconcileFile;
+  let failures = 0;
+  h.adapter.reconcileFile = async (...args) => {
+    if (args[0] === 'bad.md' && !failures++) return;
+    return original(...args);
+  };
+  await h.host.commands.get('reconcile-now').callback();
+  assert.equal(h.plugin.status, 'partial');
+  assert.match(h.notices.at(-1), /已确认 1，未确认 1，跳过 0/);
+  assert.doesNotMatch(h.notices.at(-1), /核对完成/);
+  bridge.emit('message', { type: 'change', kind: 'update', path: 'good.md' });
+  await h.plugin.reconciler.flush();
+  assert.equal(h.plugin.status, 'partial');
+  h.applied.length = 0;
+  h.put('bad.md', 'after');
+  t.mock.timers.tick(999);
+  await h.plugin.reconciler.flush();
+  assert.equal(h.applied.length, 0);
+  t.mock.timers.tick(1);
+  await h.plugin.reconciler.flush();
+  assert.deepEqual(h.applied.map(x => x[0]), ['bad.md']);
+  assert.equal(h.index.get('bad.md').content, 'after');
+  assert.equal(h.plugin.status, 'watching');
+  assert.equal(h.plugin.lastErrorCode, '');
+});
+
+test('adapter exceptions retry three times, then wait for a successful manual recovery', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const h = await createHarness(t);
+  const original = h.adapter.reconcileFile;
+  h.put('bad.md', 'text');
+  let calls = 0;
+  h.adapter.reconcileFile = async () => { calls++; throw Error('failed'); };
+  await h.launch();
+  const engine = h.plugin.reconciler;
+  for (const ms of [1000, 3000, 10000, 60000]) {
+    t.mock.timers.tick(ms);
+    await engine.flush();
+    await Promise.resolve();
+  }
+  assert.equal(calls, 4);
+  assert.equal(h.plugin.status, 'partial');
+  h.adapter.reconcileFile = original;
+  await h.host.commands.get('reconcile-now').callback();
+  assert.match(h.notices.at(-1), /核对完成/);
+  assert.equal(h.plugin.status, 'watching');
+});
+
+test('disconnect cancels scheduled index retries and stale manual notices', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const h = await createHarness(t);
+  h.put('held.md', 'old');
+  let calls = 0;
+  h.adapter.reconcileFile = async () => { calls++; };
+  const bridge = await h.launch();
+  const gate = h.blockNextAdapterCall();
+  const pending = h.host.commands.get('reconcile-now').callback();
+  await gate.entered.promise;
+  bridge.emit('message', { type: 'offline' });
+  gate.release.resolve();
+  await pending;
+  t.mock.timers.tick(15000);
+  await h.plugin.reconciler.flush();
+  assert.equal(calls, 1);
+  assert.deepEqual(h.notices, []);
+});

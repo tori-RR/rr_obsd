@@ -13,7 +13,7 @@ module.exports = class RRObsdToolbox extends Plugin {
 
     this.writer = createSettingsWriter(
       () => this.saveData(this.settings),
-      () => new Notice('工具箱设置未保存，请检查仓库连接和写入权限。')
+      (_, retrying) => new Notice(retrying ? '工具箱设置未保存，正在自动重试。' : '工具箱设置未保存，请检查仓库连接和写入权限。')
     );
     const persist = this.writer.schedule;
     this.trn = new TableRowNumberModule(this, this.settings.trn, persist);

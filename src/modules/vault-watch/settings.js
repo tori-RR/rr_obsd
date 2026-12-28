@@ -4,7 +4,7 @@ const { Setting } = require('obsidian');
 
 const DEFAULTS = { enabled: true, showStatus: true, debounceMs: 200, activeCheckSeconds: 5, safetyScanSeconds: 180 };
 const LABELS = { stopped: '已暂停', starting: '启动中', scanning: '核对中', watching: '监听中',
-  online: '监听中', idle: '监听中', offline: '等待连接', error: '需要检查', unsupported: '仅支持 Windows' };
+  online: '监听中', idle: '监听中', partial: '部分索引未确认', offline: '等待连接', error: '需要检查', unsupported: '仅支持 Windows' };
 
 function renderSettings(feature, containerEl, rerender = () => { containerEl.empty(); feature.renderSettings(containerEl); }) {
   containerEl.createEl('p', { text: '让外部编辑自动反映到当前仓库。笔记仍保存在原位置。' });

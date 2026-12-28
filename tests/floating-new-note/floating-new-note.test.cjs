@@ -207,3 +207,25 @@ test('appearance updates the existing button without recreating it on resize', a
   assert.equal(button.icon, 'star');
   assert.equal(button.parentElement.properties.get('--rr-fab-size'), '72px');
 });
+
+test('slow creation keeps the new file without taking over another pane or note', async () => {
+  for (const change of ['leaf', 'note']) {
+    let action;
+    const { createNote } = loadModule('floating-new-note/create-note', {
+      obsidian: { Notice: class { constructor(fragment) { action = fragment.button; } } },
+    }, { document: {
+      createDocumentFragment: () => ({ append(item) { if (item.onclick) this.button = item; } }),
+      createElement: () => ({}),
+    } });
+    const f = fixture();
+    f.workspace.activeLeaf = {};
+    const pending = createNote(f.plugin.host.app, f.options, () => true);
+    if (change === 'leaf') f.workspace.activeLeaf = {};
+    else f.workspace.getActiveFile = () => null;
+    await pending;
+    assert.equal(f.created.length, 1);
+    assert.deepEqual(f.opened, []);
+    await action.onclick();
+    assert.deepEqual(f.opened, ['Untitled.md']);
+  }
+});

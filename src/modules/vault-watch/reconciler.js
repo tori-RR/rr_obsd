@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const nativeFs = require('node:fs').promises;
+const RETRY_DELAYS = [1000, 3000, 10000];
 
 /** Accept vault-relative paths only. Do not case-fold: case-only renames matter. */
 function normalizeRelativePath(value) {
@@ -65,6 +66,9 @@ class Reconciler {
     this._scan = null;
     this._scanAgain = null;
     this._observed = new Map();
+    this._failed = new Map();
+    this._retryTimer = null;
+    this.lastScan = null;
   }
 
   start() {
@@ -181,13 +185,18 @@ class Reconciler {
     await this._assertRoot();
     if (!this._active(epoch)) return false;
     const loaded = this._loadedPaths();
-    await this._applySnapshot(snapshot, loaded, epoch, force);
+    const counts = { confirmed: 0, failed: 0, skipped: 0 };
+    await this._applySnapshot(snapshot, loaded, epoch, force, counts);
     if (!this._active(epoch)) return false;
+    // A vanished path absent from both inventories needs no more index work.
+    for (const name of this._failed.keys()) {
+      if (!snapshot.has(name) && !loaded.has(name)) this._failed.delete(name);
+    }
     for (const observed of this._observed.keys()) {
       if (!snapshot.has(observed)) this._observed.delete(observed);
     }
-    this._status({ state: 'watching', reason });
-    return true;
+    this.lastScan = counts;
+    return this._result(reason);
   }
 
   /** Flush debounce work and wait until this epoch's serialized queue settles. */
@@ -203,6 +212,9 @@ class Reconciler {
     this._epoch += 1;
     this._pending.clear();
     this._clearTimer();
+    clearTimeout(this._retryTimer);
+    this._retryTimer = null;
+    this._failed.clear();
     this._scanAgain?.resolve(false);
     this._scanAgain = null;
     this._scan = null;
@@ -280,7 +292,10 @@ class Reconciler {
     this._lastQueued = queued;
     // Keep the queue usable after a failure, without swallowing the promise
     // returned to the explicit caller of rescan/flush.
-    this._tail = queued.catch(() => false);
+    this._tail = queued.catch(() => false).then(result => {
+      if (this._active(epoch)) this._scheduleRetry(epoch);
+      return result;
+    });
     return queued;
   }
 
@@ -398,11 +413,12 @@ class Reconciler {
     return stable;
   }
 
-  async _applySnapshot(snapshot, loaded, epoch, force = false) {
+  async _applySnapshot(snapshot, loaded, epoch, force, counts) {
     // Remove children before missing parents; create parents before children.
     const missing = [...loaded].filter((relative) => !snapshot.has(relative))
       .sort((a, b) => depth(b) - depth(a) || a.localeCompare(b));
     const stable = force ? null : await this._unchanged(snapshot, loaded, epoch);
+    counts.skipped += stable?.size || 0;
     const present = [...snapshot.keys()].filter(name => !stable?.has(name)).sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
     for (const relative of missing) {
       if (!this._active(epoch)) return;
@@ -410,33 +426,94 @@ class Reconciler {
       await this._assertRoot();
       const info = await this._pathInfo(relative); // permission/network errors are not absence
       if (!this._active(epoch)) return;
-      if (info.kind === 'ignored') continue;
-      await this._apply(relative, info, epoch);
+      await this._apply(relative, info, epoch, counts);
     }
     for (const relative of present) {
       if (!this._active(epoch)) return;
       // Guard host adapters that incorrectly interpret any stat error as deletion.
       const info = await this._pathInfo(relative);
       if (!this._active(epoch)) return;
-      if (info.kind === 'ignored') continue;
       if (info.kind === 'missing') await this._assertRoot();
       if (!this._active(epoch)) return;
       if (!force && loaded.has(relative) && info.signature !== null &&
-        info.signature !== undefined && this._observed.get(relative) === info.signature) continue;
-      await this._apply(relative, info, epoch);
+        info.signature !== undefined && this._observed.get(relative) === info.signature) {
+        counts.skipped++;
+        continue;
+      }
+      await this._apply(relative, info, epoch, counts);
     }
   }
 
-  async _apply(relative, info, epoch) {
+  async _apply(relative, info, epoch, counts) {
     // A forced update can fail even when the old and new signatures match.
     this._observed.delete(relative);
-    const confirmed = await this.applyPath(relative, { info, isCurrent: () => this._active(epoch) });
-    if (!this._active(epoch)) return;
-    if (confirmed === false) {
-      this._status({ state: 'error', code: 'INDEX_UPDATE_UNCONFIRMED' });
+    if (info.kind === 'ignored') {
+      this._failed.delete(relative);
+      counts.skipped++;
       return;
     }
+    let confirmed;
+    try {
+      confirmed = await this.applyPath(relative, { info, isCurrent: () => this._active(epoch) });
+    } catch {
+      // Adapter rejection is local to this path. Enumeration errors still abort the batch.
+      confirmed = false;
+    }
+    if (!this._active(epoch)) return;
+    if (confirmed === false) {
+      counts.failed++;
+      if (!this._failed.has(relative)) this._failed.set(relative, { attempts: 0, due: Date.now() + RETRY_DELAYS[0] });
+      return;
+    }
+    counts.confirmed++;
+    this._failed.delete(relative);
     this._remember(relative, info);
+  }
+
+  _result(reason) {
+    const ok = !this._failed.size;
+    this._status(ok ? { state: 'watching', reason } :
+      { state: 'partial', reason, code: 'INDEX_UPDATE_UNCONFIRMED' });
+    return ok;
+  }
+
+  // Share one timer across paths. Spend a retry even when the share cannot be
+  // read, and keep exhausted failures visible until a later event/scan confirms them.
+  _scheduleRetry(epoch) {
+    clearTimeout(this._retryTimer);
+    this._retryTimer = null;
+    let next = Infinity;
+    for (const item of this._failed.values()) next = Math.min(next, item.due);
+    if (!Number.isFinite(next)) return;
+    this._retryTimer = setTimeout(() => {
+      this._retryTimer = null;
+      if (!this._active(epoch)) return;
+      void this._enqueue(() => this._retryDue(epoch), epoch, 'index-retry').catch(() => {});
+    }, Math.max(0, next - Date.now()));
+    this._retryTimer.unref?.();
+  }
+
+  async _retryDue(epoch) {
+    const now = Date.now();
+    const due = [...this._failed].filter(([, item]) => item.due <= now);
+    if (!due.length) return false;
+    try {
+      await this._assertRoot();
+      const counts = { confirmed: 0, failed: 0, skipped: 0 };
+      for (const [name] of due) {
+        if (!this._active(epoch)) return false;
+        const info = await this._pathInfo(name);
+        if (!this._active(epoch)) return false;
+        if (info.kind === 'missing') await this._assertRoot();
+        if (!this._active(epoch)) return false;
+        await this._apply(name, info, epoch, counts);
+      }
+      return this._active(epoch) && this._result('index-retry');
+    } finally {
+      for (const [, item] of due) {
+        item.due = Date.now() + (RETRY_DELAYS[++item.attempts] ?? Infinity);
+      }
+    }
   }
 
   _remember(relative, info) {
@@ -475,14 +552,14 @@ class Reconciler {
     }
     await this._assertRoot();
     if (!this._active(epoch)) return false;
+    const counts = { confirmed: 0, failed: 0, skipped: 0 };
     for (const plan of plans) {
       // Events remain authoritative even when an external writer restores
       // timestamps or writes an equal-length replacement.
-      await this._applySnapshot(plan.snapshot, plan.loaded, epoch, true);
+      await this._applySnapshot(plan.snapshot, plan.loaded, epoch, true, counts);
       if (!this._active(epoch)) return false;
     }
-    this._status({ state: 'watching', reason: 'events' });
-    return true;
+    return this._result('events');
   }
 }
 

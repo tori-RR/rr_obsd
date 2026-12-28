@@ -32,13 +32,7 @@ class VaultWatchModule {
     this.changeCount = 0;
     this.statusEl = this.host.addStatusBarItem();
     this.statusEl.title = 'Vault Watch：Windows 原生文件通知';
-    this.host.addCommand({ id: 'reconcile-now', name: '核对外部文件变化', callback: () => {
-      if (!this.reconciler) return void new Notice('请先启用 Vault Watch 原生监听。');
-      this.reconciler.rescan('manual').then(async done => {
-        if (done) await this.editorRefresh?.refreshOpen();
-        new Notice(done ? 'Vault Watch：核对完成；有本地编辑的笔记会保留输入。' : 'Vault Watch：当前未连接，稍后再试。');
-      }).catch(() => this.fail());
-    }});
+    this.host.addCommand({ id: 'reconcile-now', name: '核对外部文件变化', callback: () => this.reconcileNow() });
     this.host.addCommand({ id: 'restart-watcher', name: '重启原生监听', callback: () => void this.restart() });
     this.host.addCommand({ id: 'toggle-watcher', name: '启用／暂停原生监听', callback: async () => {
       this.settings.enabled = !this.settings.enabled;
@@ -52,6 +46,22 @@ class VaultWatchModule {
       this.host.registerEvent(this.host.app.workspace.on('active-leaf-change', () => { void this.editorRefresh?.refreshActive(); }));
     }
     this.renderStatus();
+  }
+
+  async reconcileNow() {
+    const engine = this.reconciler, epoch = this.timerEpoch;
+    const current = () => !this.unloaded && engine === this.reconciler && epoch === this.timerEpoch;
+    if (!engine) return void new Notice('请先启用 Vault Watch 原生监听。');
+    if (!this.online) return void new Notice('Vault Watch：当前未连接，稍后再试。');
+    try {
+      const done = await engine.rescan('manual');
+      if (!current()) return;
+      const { confirmed, failed, skipped } = engine.lastScan;
+      if (done) await this.editorRefresh?.refreshOpen();
+      if (current()) new Notice(`Vault Watch：${done ? '核对完成' : '部分索引未确认'}。已确认 ${confirmed}，未确认 ${failed}，跳过 ${skipped}。`);
+    } catch {
+      if (current()) this.fail('Vault Watch：核对失败，请检查连接后重试。');
+    }
   }
 
   async restart() {
@@ -151,7 +161,7 @@ class VaultWatchModule {
 
   setStatus(state, code = '') {
     this.status = state;
-    if (code) this.lastErrorCode = code;
+    if (code || ['watching', 'starting', 'stopped'].includes(state)) this.lastErrorCode = code;
     this.renderStatus();
   }
 

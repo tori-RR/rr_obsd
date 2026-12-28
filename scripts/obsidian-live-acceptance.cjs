@@ -34,7 +34,7 @@ async function run(app, options) {
     return result;
   };
   const current = () => app.plugins.plugins.rr_obsd;
-  check(current()?.manifest.version === '0.4.0', 'Install the expected repair before testing.');
+  check(current()?.manifest.version === '0.4.1', 'Install the expected repair before testing.');
   const beforeLeaf = app.workspace.getMostRecentLeaf();
   const originalSettings = JSON.parse(JSON.stringify(current().settings));
   const restores = [];

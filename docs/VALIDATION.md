@@ -1,5 +1,13 @@
 # Validation
 
+## 0.4.1 reliability checks (2026-12-28)
+
+Windows, Node.js 26.13.1, base `ab63114` plus the 0.4.1 changes in this commit. The unrelated AGENTS.md edits and disposable test harness were excluded. Tested main.js SHA-256 `a70f6512d80d62e5502e31a22f68dde4ca812ddcff083888229201b42c0a0dc6`.
+
+- The sandbox run reported HELPER_STDERR and skipped Junction creation. The Windows host rerun of `npm run check` passed all 114 tests with no skips, including real helper and Junction checks.
+- In an isolated Obsidian 1.16.2 profile on local disk, a controlled unconfirmed index operation displayed one confirmed and one unconfirmed entry, then recovered on retry. A delayed create kept the newly selected note active and the notice opened the created note. A simulated first settings write failure recovered without further edits. The first startup-time notice assertion timed out. The rerun waited for startup to settle and captured the actual notice and counts.
+- The installation ZIP contains 15 files including the helper. No personal vault installation, production outage, NAS-side writes or multi-client merge tests.
+
 ## 0.4.0 local acceptance (2026-12-28)
 
 The runtime was built from `be03040c18dd70de5d3ebd129aab34b1188150fb` plus the uncommitted 0.4.0 version metadata, validation script, benchmark and documentation changes. The unrelated working-tree addition to AGENTS.md was excluded. Tests ran on Windows with Node.js 26.13.1. The installed test bundle and the release build of `main.js` shared SHA-256 `33977b13cb651188bc9f83525e18a0f4faf34695e64fe04f83346a8e8591aaf3`.
