@@ -1,5 +1,43 @@
 # Validation
 
+## NAS inventory prototypes on 0.6.0 (2026-12-28)
+
+The comparison used the reconciler and adapter from `ef0b650` in an isolated Obsidian 1.16.2 renderer on Windows. No runtime or package change. The existing AGENTS.md edit and unrelated QA directory were excluded. One TrueNAS SMB vault held 2,040 synthetic Markdown files (initially 4 KiB) under 20 groups and 486 subfolders with spaces and Chinese names. Initial counts matched the observed daily vault scale. Neither the directory distribution nor the note contents came from that vault.
+
+- **A** ran the unmodified 0.6.0 inventory and signature checks.
+- **B** launched Everything 1.4.1.1032 x64 per block with a separate named instance, folder monitoring for the fixture only and no saved database. A persistent Python worker queried the GI-Viewer build of the SDK DLL with its instance selector. Database startup through the first full result is separate from the warm scan.
+- **C** used the same worker and JSON transport with four concurrent Windows `FindFirstFileExW` / `FindNextFileW` directory walks, skipping reparse entries. B and C compared type, modification time and size against the previous inventory to skip loaded, confirmed entries. A also checks change time. C still enumerates every directory. Neither experiment provides production-grade snapshot or link safety.
+
+Each arm used the actual adapter queue, path checks before applying changes and a forced pass on a fresh reconciler in an already loaded vault. Times exclude application launch, worker creation, scheduled waiting, editor rendering and full-text indexing. The two experimental inventory methods were injected only into the test instance. They cannot be selected in the shipped plugin.
+
+Run order was BCA, CAB, ABC. Each block ran startup, four unchanged checks, a single overwrite, 100 overwrites with four writers, then one notification-driven write. For the two scan tests, a separate Windows process truncated and rewrote fixture files with new sizes. The harness held back watcher events from the reconciler and started scanning after the last writer returned. It retried incomplete scans after 40 ms for up to about 3.5 s. The event test enabled the real helper and 200 ms debounce, timing from the write request to adapter confirmation. All timings are medians.
+
+| Measurement | Samples per arm | A | B | C |
+| --- | ---: | ---: | ---: | ---: |
+| Startup reconciliation (ms) | 3 | 10117.7 | 10813.8 | 9923.6 |
+| Inventory within startup (ms) | 3 | 961.9 | 13.4 | 673.3 |
+| Unchanged check (ms) | 12 | 2573.85 | 17.4 | 428.75 |
+| CPU time per unchanged check (ms) | 12 | 1367.2 | 15.6 | 125.0 |
+| Interface Rx + Tx per unchanged check (KiB) | 12 | 2785.0 | 0.4 | 1080.6 |
+| One overwrite, end of write to scan confirmation (ms) | 3 | 2877.0 | 23.6 | 386.6 |
+| 100 overwrites, end of writes to complete scan (ms) | 3 | 3045.4 | 1058.2 | 1117.3 |
+| Live notification to index, including write and debounce (ms) | 3 | 249.7 | 288.6 | 300.9 |
+
+All nine startups confirmed 2,546 items each. Startup ranges overlapped. B took another 1490.7 ms to create an index from scratch (12304.5 ms median combined). Each block saw 102 distinct paths through the watcher. For 100 overwrites, A and C confirmed all 300 across three first passes. B initially missed 38, 50 and 44, catching up in 8, 6 and 3 total attempts. B also needed two attempts for one single overwrite. All final indexed sizes matched. Repeated checks here are a measurement technique, not the plugin's default 180 s safety interval. The harness knows the expected changes, while a deployed plugin would not.
+
+A's unchanged scans issued 4,004 reconciler lstat calls and 508 directory reads. C replaced that work with 507 Windows enumerations and one root probe. B queried its cached database and probed the root. Call counts do not measure SMB requests. Interface totals include other traffic, with a median 40.7 KiB per roughly 260 ms idle control and one A measurement above 15 MiB. Per-share counters stayed at zero. Do not attribute exact bytes to the plugin or extrapolate B's short query to ongoing index maintenance.
+
+CPU is elapsed process CPU summed over the renderer, test worker and Everything where present (15.625 ms granularity). Median working sets in MiB for those same processes were A 232.5 / 26.4 / 0, B 261.3 / 24.8 / 17.1 and C 231.3 / 26.0 / 0. Worker instrumentation runs even in A. Renderer memory is shared across blocks and cannot establish an incremental memory cost. Neither measurement includes system or NAS CPU.
+
+Separate checks and limits:
+
+- A pilot used non-truncating Node writes, a 150 ms debounce and a logical offline/online transition. A and C found all 100 edits in one sweep. B still lacked all 100 at the 3.5 s retry limit. Each arm missed the separate live edit during a 4 s window. Reconnect after a further edit confirmed 2,546 items with no failures in A/B/C (11.10/10.62/11.84 s, one sample each). B deliberately fell back to A. This did not interrupt the NAS or exercise a real transport outage.
+- A controlled follow-up reused ten files, increasing their size on every pass. With non-truncating writes from both Node and Python, the helper and B each observed 0/10 changes by 4 s. C then found all ten for each writer. With truncation both observers saw 10/10 by 1 s for each writer. In a separate mixed-write test the in-place edits were visible too. This is an observed risk, not a general miss rate or a diagnosis of the SMB server.
+- In the mixed test B and C saw creates, renames and removals at three depths. These were inventory checks only. With the bridge disconnected from the adapter, the host alone did not show the new and renamed paths within the 2.2–2.5 s checks. For a same-size edit with restored mtime, the observed ctime also stayed unchanged. Neither inventory distinguished the content change. Preserve notification handling, active-note checks and manual forced reconciliation.
+- Two interrupted harness attempts (input encoding and an unsupported worker command) were excluded and rerun. No NAS-local/Linux writes, physical disconnect, production UI acceptance or long-term maintenance cost were measured. Temporary vault, app profile and portable binary copies were removed.
+
+**Recommendation.** Prototype C further for periodic checks (83.3% less elapsed time and 63.3% less post-write batch time versus A here). Retain A as a fallback and for forced recovery. Keep existing event handling. Before integration, preserve ancestor validation, cancellation, event servicing, partial-walk rejection and change-time coverage. B is suitable for hints only. Neither startup nor live notifications showed a reliable improvement.
+
 ## 0.6.0 — Windows SMB comparison (2026-12-28)
 
 Based on `4e8faf8` with the 0.6.0 changes in this commit. Excludes unrelated AGENTS.md edits and test directories. Windows, Node.js 26.13.1, isolated Obsidian 1.16.2 renderer (matched app.js to the local ASAR), installer 1.13.7, TrueNAS SMB. No deployment to a personal vault.
