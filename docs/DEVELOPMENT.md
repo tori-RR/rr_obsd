@@ -15,6 +15,7 @@ npm run package
 | 命令 | 作用 |
 | --- | --- |
 | `npm test` | 运行 `tests/` 下的测试。非 Windows 平台跳过真实 PowerShell 进程测试 |
+| `node scripts/benchmark.cjs` | 测量模拟仓库中周期扫描和批量更新的调用次数、耗时中位数 |
 | `npm run build` | 将插件和发行文件写入 `dist/rr_obsd/` |
 | `npm run check` | 检查语法、版本和辅助脚本长度，运行测试并构建 |
 | `npm run package` | 重新构建并生成 `dist/rr_obsd-<版本>.zip`，输出 SHA-256 |

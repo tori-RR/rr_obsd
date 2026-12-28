@@ -35,7 +35,7 @@ Vault Watch 补充 Windows 原生文件通知，让直接打开在 SMB / NAS 上
 ## 平台和边界
 
 - 原生监听仅支持 Windows，使用系统 Windows PowerShell 和 .NET，不需要下载原生 npm 模块或安装 SDK。
-- 当前接口适配以 Obsidian 1.13.7 为基线。升级 Obsidian 后，应使用一次性测试笔记重新检查正文和目录刷新。
+- 最低版本为 Obsidian 1.13.7。0.4.0 的本地界面验收使用 Obsidian 1.16.2。升级 Obsidian 后，应使用一次性测试笔记重新检查正文和目录刷新。
 - 依赖实际 SMB 通知。Windows 客户端写入与 NAS 本机、Linux/NFS 写入需分别验证。
 - 忽略以点开头的路径段，包括 `.obsidian`、`.git`；跳过 symlink、junction 及非普通文件/目录。
 - 核对索引不改写源笔记。外部改名按原路径消失、新路径出现处理，不承诺自动重写笔记内的链接。

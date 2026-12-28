@@ -21,7 +21,7 @@
 
 ## Module lifecycle
 
-Each module owns its UI resources. Disabling a feature stops its visible behavior; Vault Watch also releases its helper and timers, while some UI modules retain guarded host listeners or observers until the whole plugin unloads. Unload releases owned resources and must not remove another module's elements or leave a detached button capable of acting. Settings changes persist through the shared plugin host.
+Each module owns its UI resources. When disabled, Vault Watch releases its helper and timers. The table and floating-button modules detach their observers and pane handlers. Commands remain available until plugin unload. Unload releases owned resources and must not remove another module's elements or leave a detached button capable of acting. Settings changes are applied locally, coalesced for 250 ms and saved serially. Closing settings or unloading flushes pending writes.
 
 Floating New Note resolves an active note's root parent as the vault root, without manufacturing an absolute path. When there is no active note, it uses the configured fallback directory. The fixed-directory mode follows the same root-path rules.
 
@@ -51,7 +51,7 @@ The bridge limits pending output to 1 MiB, checks liveness every five seconds an
 
 Paths retain their real filename case and are supplied separately in Obsidian's normalized form. The engine rejects absolute paths, traversal, Windows alternate streams, control characters and ambiguous trailing dots/spaces. It ignores dot-prefixed path components and excludes symlinks and junctions by checking ancestors with `lstat`.
 
-File events are debounced into one work queue. Directory events include descendants because native notifications need not enumerate every child of a renamed directory. Startup, reconnect, overflow and manual requests force a complete reconciliation. A directory changing during enumeration can request a bounded retry.
+File events are debounced into one work queue. Each batch partitions one inventory by the outermost affected paths. Periodic checks inspect up to 16 sibling files after validating the parent chain. Any file requiring reconciliation gets a fresh full path check. Directory events include descendants because native notifications need not enumerate every child of a renamed directory. Startup, reconnect, overflow and manual requests force a complete reconciliation. A directory changing during enumeration can request a bounded retry.
 
 The periodic safety scan defaults to **180 seconds after the previous scheduled scan finishes**. Its interval is configurable, and zero disables it. It enumerates the vault but applies only entries whose metadata changed, are absent, or are missing from the loaded index. This avoids repeatedly sending unchanged files through the host adapter. Metadata comparison is an optimization, not content hashing: a change that preserves compared metadata can require an event or a forced manual scan.
 
@@ -59,7 +59,7 @@ At most one full scan is in flight and one follow-up request is retained. Concur
 
 A complete enumeration must succeed before its plan is applied. Missing entries are processed child-first and present entries parent-first. Root accessibility is checked before treating a path as absent. Permission errors, disconnects and partial traversal are not evidence of deletion. Disconnect, restart and unload invalidate the epoch, which is checked again inside each queued host operation.
 
-The host integration uses `adapter.queue` and `adapter.reconcileFile` to update file inventory, metadata and views through Obsidian's normal pipeline. External renames are reconciled as disk state; they are not user-initiated Obsidian rename operations and do not promise internal-link rewriting.
+The host integration uses `adapter.queue` and `adapter.reconcileFile` to update file inventory, metadata and views through Obsidian's normal pipeline. Only confirmed index entries (kind and file size/mtime where applicable) qualify for the next metadata shortcut. External renames are reconciled as disk state; they are not user-initiated Obsidian rename operations and do not promise internal-link rewriting.
 
 ## Open-note refresh
 
@@ -69,7 +69,7 @@ The editor refresh captures the view, file and editor identities, the saved-cont
 
 For a view that is still safe to refresh, the plugin calls the host's `setData(fresh, false)` path. It does not force replacement with `editor.setValue`. If local input is dirty or its safety baseline cannot be established, it preserves the input and skips the refresh. It reports a conflict only when a known baseline allows it to confirm differing disk content. This is conflict avoidance, not a merge or a guarantee that other software cannot write the file.
 
-These are internal host interfaces inspected for Obsidian 1.13.7. Method-presence checks cannot prove semantic compatibility with future versions. Actual UI acceptance remains separate from simulated-host tests; see [VALIDATION.md](VALIDATION.md).
+The host interfaces were exercised with Obsidian 1.13.7 and 1.16.2 on different plugin revisions. Method-presence checks cannot prove semantic compatibility with future versions. Actual UI acceptance remains separate from simulated-host tests; see [VALIDATION.md](VALIDATION.md).
 
 ## Data boundaries
 

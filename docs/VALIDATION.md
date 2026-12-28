@@ -1,5 +1,30 @@
 # Validation
 
+## 0.4.0 local acceptance (2026-12-28)
+
+The runtime was built from `be03040c18dd70de5d3ebd129aab34b1188150fb` plus the uncommitted 0.4.0 version metadata, validation script, benchmark and documentation changes. The unrelated working-tree addition to AGENTS.md was excluded. Tests ran on Windows with Node.js 26.13.1. The installed test bundle and the release build of `main.js` shared SHA-256 `33977b13cb651188bc9f83525e18a0f4faf34695e64fe04f83346a8e8591aaf3`.
+
+- `npm run check` passed 108 tests with zero failures and skips, including real Windows PowerShell processes and Junction handling.
+- The scoped live script passed 9/9 checks in Obsidian 1.16.2 with an isolated profile and a local disposable vault. The script verified file creation, focused editor and DOM refresh, active fallback, file switching, typing during a read, pause, unload/reload, folder rename/deletion and sibling note creation. The test ran from 04:23:14 to 04:23:27 UTC and removed its scratch subtree.
+- On local disk the host's own watcher won the initial fallback test. With `recreateStaleView: true`, the test recreated a clean stale view of its own fixture after the native host reload, suppressed the toolbox events for that fixture, and verified the real five-second active timer applied the disk text. This models a missed notification.
+- Additional DOM checks covered a preview table (37 px for the default label and 247 px for upper Roman 3888 at 1.3em), observer and stylesheet removal, pointer hit testing, picker opening and closing, and seven simulated slider steps producing a 72 px button and one save. Changing the active interval preserved the helper PID. A hidden window initially suspended animation frames, so table scheduling now uses a cancellable timeout while hidden. Hit testing waited for the startup iframe to leave the button.
+- The local ZIP contains 15 files under `rr_obsd/`, including seven guides and `native/watch.ps1`. The archive inventory and file bytes were checked against the build and source.
+- No personal vault deployment, production SMB outage, NAS-side write, IME hardware input, concurrent save/merge, or detached-window acceptance was performed.
+
+### Synthetic benchmark
+
+`node scripts/benchmark.cjs` uses a synthetic tree of 200 folders and 2,333 files in memory. The baseline was the same workload run before the fixes at `a2f8ff4`. Each sample is the median of five runs after one warm-up. The mock host performs no disk I/O or UI rendering.
+
+| Workload | Before | 0.4.0 |
+| --- | ---: | ---: |
+| Unchanged safety scan, lstat calls | 7,599 | 3,333 |
+| Unchanged safety scan, directory reads | 202 | 202 |
+| Unchanged safety scan, median ms | 24.16 | 13.93 |
+| 500 file events, inventory reads | 500 | 1 |
+| 500 file events, median ms | 585.73 | 9.59 |
+
+The call counts describe this fixture. Timings vary by machine and do not predict SMB latency.
+
 ## Module reorganization (2026-12-28)
 
 The working tree used commit `6639de34a196939834795a498fca4f2e0ef7f0f1` plus the uncommitted module, test, packaging and documentation changes. The manifest remains at 0.3.0. The checks used an isolated copy on Windows with Node.js 26.13.1.
