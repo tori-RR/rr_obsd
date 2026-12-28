@@ -3,6 +3,13 @@
 const LARGE_NOTE_BYTES = 1024 * 1024;
 const VERIFY_AFTER_MS = 30000;
 
+// CodeMirror exposes LF even when Obsidian keeps the raw CRLF disk baseline.
+// Only compare these representations. Never normalize the data sent to the host.
+function matchesEditor(text, disk) {
+  return text === disk || (text.length < disk.length && disk.includes('\r\n') &&
+    text === disk.replaceAll('\r\n', '\n'));
+}
+
 function clean(view) {
   return view.dirty === false && view.saving === false && view.editor?.cm?.composing === false &&
     view.editor.cm.state?.doc != null;
@@ -178,11 +185,11 @@ class EditorRefresh {
     if (!valid.length || currentViews.size !== snapshots.length || valid.length !== snapshots.length) return false;
     // One dirty view of a shared document is enough to defer the whole document.
     const unchanged = (s, baseline) => s.clean && clean(s.view) && typeof s.baseline === 'string' &&
-      s.text === s.baseline && s.view.lastSavedData === baseline && s.editor.getValue() === s.text &&
+      matchesEditor(s.text, s.baseline) && s.view.lastSavedData === baseline && s.editor.getValue() === s.text &&
       (this.edits.get(s.editor) || 0) === s.edit && s.editor.cm.state.doc === s.doc;
     const conflicted = valid.some(s => !unchanged(s, s.baseline));
     if (conflicted) {
-      if (valid.some(s => typeof s.baseline === 'string' && fresh !== s.baseline && fresh !== s.editor.getValue())) {
+      if (valid.some(s => typeof s.baseline === 'string' && fresh !== s.baseline && !matchesEditor(s.editor.getValue(), fresh))) {
         this.onConflict({ path: relative, code: 'LOCAL_EDITS_PRESERVED' });
       }
       return false;
@@ -193,7 +200,7 @@ class EditorRefresh {
         this.app.vault.getAbstractFileByPath(relative) === file && s.view.file === file &&
         s.view.editor === s.editor && this._views(relative).includes(s.view);
       if (!attached()) return applied;
-      if (s.editor.getValue() === fresh) {
+      if (matchesEditor(s.editor.getValue(), fresh)) {
         if (signature && s.baseline === fresh) {
           this.verified.set(s.editor, { file, view: s.view, doc: s.doc, baseline: s.baseline,
             edit: s.edit, signature, expires: performance.now() + VERIFY_AFTER_MS });
@@ -208,10 +215,10 @@ class EditorRefresh {
       // Only retry a true no-op. Never publish an unverified saved baseline.
       s.view.setData(fresh, false);
       if (!attached()) return applied;
-      if (s.editor.getValue() !== fresh && unchanged(s, s.baseline) && typeof s.view.setViewData === 'function') {
+      if (!matchesEditor(s.editor.getValue(), fresh) && unchanged(s, s.baseline) && typeof s.view.setViewData === 'function') {
         s.view.setViewData(fresh, false);
       }
-      if (!attached() || !clean(s.view) || s.editor.getValue() !== fresh ||
+      if (!attached() || !clean(s.view) || !matchesEditor(s.editor.getValue(), fresh) ||
           (s.view.lastSavedData !== s.baseline && s.view.lastSavedData !== fresh)) {
         if (attached()) this.onError({ code: 'EDITOR_LOAD_UNCONFIRMED' });
         return applied;

@@ -31,6 +31,7 @@ function startTimers(feature, lifecycle) {
     feature[key].unref?.();
   };
   arm('_activeTimer', feature.settings.activeCheckSeconds, () => feature.editorRefresh?.refreshActive({ periodic: true }));
+  if (feature.waitingForInventory) return;
   arm('_safetyTimer', feature.settings.safetyScanSeconds, async () => {
     const done = await feature.reconciler?.rescan('safety');
     if (done && current()) await feature.editorRefresh?.refreshOpen();

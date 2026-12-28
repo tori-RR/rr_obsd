@@ -23,6 +23,8 @@
 
 ## Module lifecycle
 
+A load generation invalidates continuations after settings reads, legacy migration and module startup. A late result cannot register new UI or start a helper after unload.
+
 Each module owns its UI resources. When disabled, Vault Watch releases its helper and timers. The table and floating-button modules detach their observers and pane handlers. Commands remain available until plugin unload. Unload releases owned resources and must not remove another module's elements or leave a detached button capable of acting. Settings changes are applied locally, coalesced for 250 ms and saved serially. Closing settings or unloading flushes pending writes.
 
 Floating New Note resolves an active note's root parent as the vault root, without manufacturing an absolute path. When there is no active note, it uses the configured fallback directory. The fixed-directory mode follows the same root-path rules.
@@ -55,6 +57,10 @@ The bridge limits pending output to 1 MiB, checks liveness every five seconds an
 
 ## Index reconciliation
 
+Full walks read at most four directories together and settle the whole batch on error. A directory signature from this walk can only skip an already indexed, previously confirmed directory during a safety scan. Files still require separate checks. Every actual apply rechecks the full ancestor chain.
+
+After enumeration succeeds, the scan services expired debounce batches between sibling checks and every 16 entries during application. This runs inside the same serialized operation. Event batches cannot interrupt themselves. Events arriving at the end drain after the scan. Forced scans retain their own plan and counts, so they can confirm the same file again. Scan duration includes any interleaved event work.
+
 Paths retain their real filename case and are supplied separately in Obsidian's normalized form. The engine rejects absolute paths, traversal, Windows alternate streams, control characters and ambiguous trailing dots/spaces. It ignores dot-prefixed path components and excludes symlinks and junctions by checking ancestors with `lstat`.
 
 File events are debounced into one work queue. Each batch partitions one inventory by the outermost affected paths. Periodic checks inspect up to 16 sibling files after validating the parent chain. Any file requiring reconciliation gets a fresh full path check. Directory events include descendants because native notifications need not enumerate every child of a renamed directory. Startup, reconnect, overflow and manual requests force a complete reconciliation. A directory changing during enumeration can request a bounded retry.
@@ -72,6 +78,8 @@ A complete enumeration must succeed before its plan is applied. Missing entries 
 The host integration uses `adapter.queue` and `adapter.reconcileFile` to update file inventory, metadata and views through Obsidian's normal pipeline. Only confirmed index entries (kind and file size/mtime where applicable) qualify for the next metadata shortcut. External renames are reconciled as disk state; they are not user-initiated Obsidian rename operations and do not promise internal-link rewriting.
 
 ## Open-note refresh
+
+The active check starts when the helper is ready, including on reconnect. Only the safety timer waits for the initial inventory and open-view refresh. A failed read still permits a queued newer request in the same generation. CodeMirror can expose LF for CRLF files. Comparisons allow this representation while preserving raw disk data and exact edit, document and baseline identity checks.
 
 The index and the visible editor can become stale independently. Content-change events schedule refreshes per open file, so an event for one note does not discard another note's pending refresh. A separate check **defaults to 5 seconds and inspects only the current active Markdown note**. Its interval is configurable, and zero disables it. It does not enumerate the vault or periodically read every open note.
 

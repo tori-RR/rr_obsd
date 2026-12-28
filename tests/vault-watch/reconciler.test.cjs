@@ -127,6 +127,38 @@ test('ignores hidden directories and traversal events, but includes ordinary und
   assert.deepEqual(applied, []);
 });
 
+test('bounded directory walks settle other reads on failure and reuse only stable folders', async t => {
+  let active = 0, peak = 0, stats = 0, denied = false;
+  const { root, engine, applied, loaded } = await fixture(t, { fs: {
+    lstat(p) { stats++; return fs.lstat(p); },
+    async readdir(p, options) {
+      active++;
+      peak = Math.max(peak, active);
+      try {
+        if (denied && path.basename(p) === 'dir7') throw fault('EACCES');
+        await new Promise(resolve => setImmediate(resolve));
+        return await fs.readdir(p, options);
+      } finally { active--; }
+    },
+  } });
+  for (let i = 0; i < 8; i++) await fs.mkdir(path.join(root, 'dir' + i));
+  await engine.start();
+  for (const name of applied) loaded.add(name);
+  applied.length = stats = 0;
+  await engine.rescan('safety');
+  assert.ok(peak > 1 && peak <= 4);
+  assert.equal(stats, 8);
+  assert.equal(engine.lastScan.skipped, 8);
+  loaded.delete('dir0');
+  await engine.rescan('safety');
+  assert.deepEqual(applied, ['dir0']);
+  applied.length = 0;
+  denied = true;
+  await assert.rejects(engine.rescan('manual'), { code: 'EACCES' });
+  assert.equal(active, 0);
+  assert.deepEqual(applied, []);
+});
+
 test('a directory enumeration failure aborts the whole scan before any index mutation', async (t) => {
   let deny = false;
   const wrappedFs = {
@@ -267,6 +299,55 @@ test('events during a scan are retained and applied after it without overlapping
   await Promise.all([scan, flushed]);
   assert.deepEqual(applied, ['during.md']);
   assert.equal(maximum, 1);
+});
+
+test('due notifications interrupt a long apply without racing it or weakening the forced scan', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const log = [];
+  let active = 0;
+  const { root, engine } = await fixture(t, {
+    debounceMs: 200,
+    async applyPath(name) {
+      assert.equal(++active, 1);
+      log.push(name);
+      if (log.length === 1) {
+        engine.handleEvent({ type: 'update', path: 'z.md' });
+        t.mock.timers.tick(200);
+        engine.handleEvent({ type: 'update', path: 'z.md' });
+      }
+      await Promise.resolve();
+      active--;
+    },
+  });
+  for (let i = 0; i < 36; i++) await fs.writeFile(path.join(root, i + '.md'), 'x');
+  await fs.writeFile(path.join(root, 'z.md'), 'changed');
+  assert.equal(await engine.start(), true);
+  await engine.flush();
+  assert.equal(log.indexOf('z.md'), 16);
+  assert.equal(log.at(-1), 'z.md');
+  assert.equal(log.length, 38);
+  assert.equal(engine.lastScan.confirmed, 37);
+});
+
+test('a due event at the last apply drains after the scan, unless invalidated', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const stop of [false, true]) {
+    const log = [];
+    const { engine, root } = await fixture(t, {
+      debounceMs: 200,
+      async applyPath(name) {
+        log.push(name);
+        if (log.length !== 1) return;
+        engine.handleEvent({ type: 'update', path: 'tail.md' });
+        t.mock.timers.tick(200);
+        if (stop) engine.stop();
+      },
+    });
+    await fs.writeFile(path.join(root, 'tail.md'), 'x');
+    await engine.start();
+    await engine.flush();
+    assert.equal(log.length, stop ? 1 : 2);
+  }
 });
 
 test('the host queue can reject an apply that became obsolete while waiting', async (t) => {

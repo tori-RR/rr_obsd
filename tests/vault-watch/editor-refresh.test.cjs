@@ -410,6 +410,27 @@ test('a file event superseding a periodic stat bypasses the signature shortcut',
   assert.equal(f.entries[0].editor.value, 'fresh');
 });
 
+test('a CRLF baseline matches CodeMirror LF text, without changing the disk baseline or masking edits', async t => {
+  const f = fixture(t, { contents: { 'A.md': 'one\r\ntwo\r\n' } });
+  const { view, editor, calls } = f.entries[0];
+  editor.value = 'one\ntwo\n';
+  view.setData = value => { calls.push(value); editor.value = value.replaceAll('\r\n', '\n'); };
+  let disk = view.lastSavedData;
+  f.setRead(async () => disk);
+  assert.equal(await f.refresh.refreshActive(), false);
+  disk = 'three\r\nfour\r\n';
+  assert.equal(await f.refresh.refreshActive(), true);
+  assert.equal(editor.value, 'three\nfour\n');
+  assert.equal(view.lastSavedData, disk);
+  assert.equal(await f.refresh.refreshActive(), false);
+  assert.deepEqual(calls, [disk]);
+  editor.value += ' ';
+  disk = 'next\r\n';
+  assert.equal(await f.refresh.refreshActive(), false);
+  assert.equal(editor.value, 'three\nfour\n ');
+  assert.equal(f.conflicts.length, 1);
+});
+
 test('a read failure preserves editor contents and is reported through onError', async t => {
   const f = fixture(t);
   f.setRead(async () => { throw new Error('SMB unavailable'); });

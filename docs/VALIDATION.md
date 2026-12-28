@@ -1,5 +1,25 @@
 # Validation
 
+## 0.6.0 — Windows SMB comparison (2026-12-28)
+
+Based on `4e8faf8` with the 0.6.0 changes in this commit. Excludes unrelated AGENTS.md edits and test directories. Windows, Node.js 26.13.1, isolated Obsidian 1.16.2 renderer (matched app.js to the local ASAR), installer 1.13.7, TrueNAS SMB. No deployment to a personal vault.
+
+The 0.5.1 baseline at `acd18d1` and candidate ran in order A/B/B/A in one disposable vault. Each stage reloaded the plugin and its Windows helper. The fixture had 500 generated 4 KiB notes in 25 four-level groups, one focus note and 77 folders. All writes originated on Windows. The harness suspended periodic timers during timed rounds, retained the real watcher, 200 ms debounce and Obsidian adapter, and counted only reconciler filesystem calls. Medians in milliseconds:
+
+| Operation | Samples per version | 0.5.1 | 0.6.0 |
+| --- | ---: | ---: | ---: |
+| Startup reconciliation | 2 | 6146.5 | 5490 |
+| Unchanged safety scan | 10 | 437.5 | 245 |
+| Forced manual scan | 6 | 2224 | 2018 |
+| Write during manual scan to completion of the matching event batch | 6 | 2671.5 | 273.5 |
+| 100 writes through final confirmed index entry | 6 | 1293.5 | 1313.5 |
+
+Each unchanged scan skipped 578 entries with zero failures. Reconciler lstat calls fell from 1155 to 928, with 79 directory reads on both versions. Forced scans confirmed all 578 entries and retained 2955 lstat calls. The event test began writing 60 ms into a forced scan and checked the final indexed size. This measures plugin event handling, not visible text latency. All six 100-file bursts per version saw 100 distinct notifications and confirmations using eight concurrent writes. Ranges overlapped (1104–1431 vs 1076–1466 ms). No burst speedup or reliable cold-start estimate is claimed. Do not extrapolate these numbers to another vault.
+
+The performance build had main.js SHA-256 `9f0799e0244cd587dac031f8caf739f94c10211ccb9de58faa32b06e86c2ec80`. A controlled EIO test then exposed a CRLF baseline versus LF editor mismatch. Only the editor comparison changed after the benchmark. An injected retry test in the real host left one of two paths unresolved after one EACCES, then recovered both after three total path attempts.
+
+Final main.js SHA-256 `4a2d299dbfb1ba61d3ca5594baa51ad47465c969cb1ed156cabe7f87be2273d8`. Windows `npm run check` passed 137/137 without skips, including the actual helper and Junction tests. In the isolated host a rejected first read followed by a queued refresh made two reads, updated the rendered DOM and clean editor, and preserved raw CRLF on disk and in the saved baseline. The scoped SMB acceptance passed 9/9 on the final build, including missed events, pending input, pause, reload, directory changes and note creation. An earlier run starting from an empty tab stopped because Obsidian reused that tab. Opening the fixture's focus note first fixed the setup. Scratch subtrees were removed. The package has 15 files including the helper. No production outage, NAS-local/Linux writer, hardware IME or concurrent merge was tested.
+
 ## 0.5.2 — failure isolation (2026-12-28)
 
 Windows, Node.js 26.13.1, base `acd18d1` plus the 0.5.2 changes in this commit. Excluded unrelated AGENTS.md and test directories. All three reproductions failed on the baseline. After the fix, `npm run check` passed 133/133 without skips, including a separate share-root backoff test. Tested main.js SHA-256 `b8e97893169d4ae2ad5bcd19f9b75d2b2c2bd520fbf7b5a33515cc8f88c97928`. The tests inject read errors, permission failures and unload during startup in simulated hosts. Real Windows helper and Junction tests ran. No separate 0.5.2 UI acceptance or deployment.

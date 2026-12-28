@@ -230,7 +230,7 @@ test('offline, pause, and unload cancel timers and stale asynchronous callbacks 
   }
 });
 
-test('a timer from before disconnect cannot rearm clocks during a pending reconnect scan', async t => {
+test('a stale timer cannot arm the safety scan during a pending reconnect', async t => {
   const scan = deferred();
   const reconnect = deferred();
   const { clock, calls, ready, bridges } = await harness(t, {
@@ -241,10 +241,12 @@ test('a timer from before disconnect cannot rearm clocks during a pending reconn
   const bridge = bridges.at(-1);
   bridge.emit('message', { type: 'offline' });
   bridge.emit('message', { type: 'rescan', reason: 'reconnected' });
-  assert.equal(clock.tasks.size, 0);
+  assert.equal(clock.count(5000), 1);
+  assert.equal(clock.count(180000), 0);
   scan.resolve(false);
   await settle();
-  assert.equal(clock.tasks.size, 0, 'old completion must remain cancelled after online becomes true again');
+  assert.equal(clock.tasks.size, 1, 'only the new active-note timer may run');
+  assert.equal(clock.count(180000), 0);
   assert.equal(calls.open, 0);
   reconnect.resolve(true);
   await settle();
@@ -269,7 +271,7 @@ test('an old callback cannot clear a timer slot created by a completed reconnect
   assert.equal(clock.count(5000), 1);
 });
 
-test('an obsolete startup completion cannot refresh views or arm timers before reconnect completes', async t => {
+test('active checks start with the helper but stale startup cannot arm the safety scan', async t => {
   const startup = deferred();
   const reconnect = deferred();
   const { clock, calls, ready, bridges } = await harness(t, {
@@ -277,13 +279,17 @@ test('an obsolete startup completion cannot refresh views or arm timers before r
   });
   await ready();
   const bridge = bridges.at(-1);
-  assert.equal(clock.tasks.size, 0);
+  await clock.advance(10000);
+  assert.equal(calls.active, 2);
+  assert.equal(clock.count(180000), 0);
   bridge.emit('message', { type: 'offline' });
+  assert.equal(clock.tasks.size, 0);
   bridge.emit('message', { type: 'rescan', reason: 'reconnected' });
   startup.resolve(true);
   await settle();
   assert.equal(calls.open, 0);
-  assert.equal(clock.tasks.size, 0);
+  assert.equal(clock.count(5000), 1);
+  assert.equal(clock.count(180000), 0);
   reconnect.resolve(true);
   await settle();
   assert.equal(calls.open, 1);

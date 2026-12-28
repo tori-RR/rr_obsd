@@ -3,6 +3,8 @@
 const path = require('node:path');
 const nativeFs = require('node:fs').promises;
 const RETRY_DELAYS = [1000, 3000, 10000];
+const DIRECTORY_BATCH = 4;
+const EVENT_CHECKPOINT = 16;
 
 /** Accept vault-relative paths only. Do not case-fold: case-only renames matter. */
 function normalizeRelativePath(value) {
@@ -107,6 +109,7 @@ class Reconciler {
       void this.rescan('overflow').catch(() => {});
       return true;
     }
+    const first = this._pending.size === 0;
     let accepted = false;
     for (const candidate of [event.oldPath, event.path]) {
       const relative = this._normalize(candidate);
@@ -114,9 +117,11 @@ class Reconciler {
       this._pending.add(relative);
       accepted = true;
     }
-    if (accepted && this._timer === null) {
+    if (accepted && first) {
       this._timer = setTimeout(() => {
         this._timer = null;
+        // A running scan drains due events between blocks, on the same queue.
+        if (this._scan?.started) return;
         void this._drainPending().catch(() => {});
       }, this.debounceMs);
       this._timer.unref?.();
@@ -168,8 +173,8 @@ class Reconciler {
       this._scan = null;
       const next = this._scanAgain;
       this._scanAgain = null;
+      if (this._eventsDue() || (next && this._pending.size)) void this._drainPending().catch(() => {});
       if (next && this._active(next.epoch)) {
-        void this._drainPending().catch(() => {});
         this._queueScan(next);
       } else if (next) {
         next.resolve(false);
@@ -182,15 +187,14 @@ class Reconciler {
   async _fullScan(epoch, reason, force = false) {
     const started = performance.now();
     this._status({ state: 'scanning', reason });
-    const snapshot = await this._snapshot(null, epoch);
+    const directories = new Map();
+    const snapshot = await this._snapshot(null, epoch, false, directories);
     if (!snapshot || !this._active(epoch)) return false;
     // Recheck availability after the entire walk, before considering removals.
     await this._assertRoot();
     if (!this._active(epoch)) return false;
     const loaded = this._loadedPaths();
     const counts = { confirmed: 0, failed: 0, skipped: 0 };
-    await this._applySnapshot(snapshot, loaded, epoch, force, counts);
-    if (!this._active(epoch)) return false;
     // A vanished path absent from both inventories needs no more index work.
     for (const name of this._failed.keys()) {
       if (!snapshot.has(name) && !loaded.has(name)) this._failed.delete(name);
@@ -198,8 +202,10 @@ class Reconciler {
     for (const observed of this._observed.keys()) {
       if (!snapshot.has(observed)) this._observed.delete(observed);
     }
+    await this._applySnapshot(snapshot, loaded, epoch, force, counts, directories);
+    if (!this._active(epoch)) return false;
     this.lastScan = { ...counts, reason, finishedAt: Date.now(), durationMs: Math.round(performance.now() - started) };
-    if (!counts.failed) this.lastSuccessfulScanAt = this.lastScan.finishedAt;
+    if (!counts.failed && !this._failed.size) this.lastSuccessfulScanAt = this.lastScan.finishedAt;
     return this._result(reason);
   }
 
@@ -348,7 +354,7 @@ class Reconciler {
     return { kind: 'ignored' };
   }
 
-  async _snapshot(scope, epoch, parentChecked = false) {
+  async _snapshot(scope, epoch, parentChecked = false, directoryInfo) {
     const snapshot = new Map();
     if (scope !== null) {
       const info = await this._pathInfo(scope, parentChecked);
@@ -358,10 +364,7 @@ class Reconciler {
       snapshot.set(scope, info.kind);
       if (info.kind !== 'directory') return snapshot;
     }
-    const directories = [scope];
-    while (directories.length) {
-      if (!this._active(epoch)) return null;
-      const directory = directories.pop();
+    const readDirectory = async directory => {
       if (directory !== null) {
         const info = await this._pathInfo(directory);
         if (!this._active(epoch)) return null;
@@ -370,6 +373,7 @@ class Reconciler {
           error.code = 'SCAN_CHANGED';
           throw error;
         }
+        directoryInfo?.set(directory, info);
       }
       let entries;
       try {
@@ -383,33 +387,54 @@ class Reconciler {
         }
         throw error;
       }
+      return entries;
+    };
+    // Event preflight already runs siblings concurrently. Only widen full walks.
+    const directories = [scope];
+    const limit = scope === null ? DIRECTORY_BATCH : 1;
+    while (directories.length) {
       if (!this._active(epoch)) return null;
-      for (const entry of entries) {
-        const relative = this._normalize(directory === null ? entry.name : `${directory}/${entry.name}`);
-        if (relative === null || entry.isSymbolicLink()) continue;
-        if (entry.isDirectory()) {
-          snapshot.set(relative, 'directory');
-          directories.push(relative);
-        } else if (entry.isFile()) {
-          snapshot.set(relative, 'file');
+      const batch = directories.splice(-limit);
+      const results = await Promise.allSettled(batch.map(readDirectory));
+      if (!this._active(epoch)) return null;
+      for (const [i, result] of results.entries()) {
+        if (result.status === 'rejected') throw result.reason;
+        const directory = batch[i];
+        for (const entry of result.value) {
+          const relative = this._normalize(directory === null ? entry.name : `${directory}/${entry.name}`);
+          if (relative === null || entry.isSymbolicLink()) continue;
+          if (entry.isDirectory()) {
+            snapshot.set(relative, 'directory');
+            directories.push(relative);
+          } else if (entry.isFile()) {
+            snapshot.set(relative, 'file');
+          }
         }
       }
     }
     return snapshot;
   }
 
-  // Only skip stable files. Launch each bounded sibling batch immediately after
-  // validating its parent chain. Every actual apply still revalidates the full path.
-  async _unchanged(snapshot, loaded, epoch) {
+  // Reuse directory metadata only to skip unchanged, already indexed folders.
+  // Launch each sibling batch after validating its parent chain. Every actual
+  // apply still revalidates the full path.
+  async _unchanged(snapshot, loaded, epoch, directories) {
     const groups = new Map(), stable = new Set();
     for (const [name, kind] of snapshot) {
-      if (kind !== 'file' || !loaded.has(name) || !this._observed.has(name)) continue;
+      if (!loaded.has(name) || !this._observed.has(name)) continue;
+      if (kind === 'directory') {
+        const signature = directories.get(name)?.signature;
+        if (signature && signature === this._observed.get(name)) stable.add(name);
+        continue;
+      }
       const parent = name.substring(0, name.lastIndexOf('/'));
       if (!groups.has(parent)) groups.set(parent, []);
       groups.get(parent).push(name);
     }
     for (const [parent, names] of groups) {
       for (let i = 0; i < names.length; i += 16) {
+        if (!this._active(epoch)) return stable;
+        if (this._eventsDue()) await this._serveEvents(epoch);
         if (!this._active(epoch)) return stable;
         if (parent && (await this._pathInfo(parent)).kind !== 'directory') break;
         if (!this._active(epoch)) return stable;
@@ -424,14 +449,30 @@ class Reconciler {
     return stable;
   }
 
-  async _applySnapshot(snapshot, loaded, epoch, force, counts) {
+  _eventsDue() {
+    return this._pending.size > 0 && this._timer === null;
+  }
+
+  async _serveEvents(epoch) {
+    if (!this._active(epoch)) return;
+    const paths = [...this._pending];
+    this._pending.clear();
+    await this._reconcileEvents(paths, epoch, true);
+  }
+
+  async _applySnapshot(snapshot, loaded, epoch, force, counts, directories) {
     // Remove children before missing parents; create parents before children.
     const missing = [...loaded].filter((relative) => !snapshot.has(relative))
       .sort((a, b) => depth(b) - depth(a) || a.localeCompare(b));
-    const stable = force ? null : await this._unchanged(snapshot, loaded, epoch);
+    const stable = force ? null : await this._unchanged(snapshot, loaded, epoch, directories);
+    if (!this._active(epoch)) return;
     counts.skipped += stable?.size || 0;
     const present = [...snapshot.keys()].filter(name => !stable?.has(name)).sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
+    let processed = 0;
     for (const relative of missing) {
+      if (directories && processed++ % EVENT_CHECKPOINT === 0 && this._eventsDue()) {
+        await this._serveEvents(epoch);
+      }
       if (!this._active(epoch)) return;
       // Guard each removal in case the connection failed during a long apply.
       await this._assertRoot();
@@ -440,6 +481,9 @@ class Reconciler {
       await this._apply(relative, info, epoch, counts);
     }
     for (const relative of present) {
+      if (directories && processed++ % EVENT_CHECKPOINT === 0 && this._eventsDue()) {
+        await this._serveEvents(epoch);
+      }
       if (!this._active(epoch)) return;
       // Guard host adapters that incorrectly interpret any stat error as deletion.
       const info = await this._pathInfo(relative);
@@ -561,7 +605,7 @@ class Reconciler {
     }
   }
 
-  async _reconcileEvents(paths, epoch) {
+  async _reconcileEvents(paths, epoch, duringScan = false) {
     await this._assertRoot();
     if (!this._active(epoch)) return false;
     // An ancestor event covers its whole subtree. Do not fold filename case.
@@ -606,7 +650,7 @@ class Reconciler {
       await this._applySnapshot(plan.snapshot, plan.loaded, epoch, true, counts);
       if (!this._active(epoch)) return false;
     }
-    return this._result('events');
+    return duringScan ? !this._failed.size : this._result('events');
   }
 }
 

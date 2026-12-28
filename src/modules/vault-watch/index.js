@@ -128,11 +128,19 @@ class VaultWatchModule {
     const run = promise => Promise.resolve(promise).catch(() => { if (isCurrent()) this.fail(); });
     const afterScan = promise => {
       const timerEpoch = this.timerEpoch;
+      // Once attached, active-note checks need not wait behind a long inventory.
+      if (!this.timersReady) {
+        this.waitingForInventory = true;
+        this.startTimers(lifecycle);
+      }
       return run(Promise.resolve(promise).then(async done => {
         if (!isCurrent() || timerEpoch !== this.timerEpoch) return;
         if (done) await refresh.refreshOpen();
       }).finally(() => {
-        if (isCurrent() && this.online && timerEpoch === this.timerEpoch) this.startTimers(lifecycle);
+        if (isCurrent() && this.online && timerEpoch === this.timerEpoch) {
+          this.waitingForInventory = false;
+          this.startTimers(lifecycle);
+        }
       }));
     };
     bridge.on('message', message => {
