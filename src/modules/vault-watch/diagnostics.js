@@ -28,6 +28,8 @@ function diagnostics(feature, labels) {
     '监听状态': labels[feature.status] || '未知',
     '最近文件事件': time(feature.lastEventAt),
     '最近全库核对': scan ? `${time(scan.finishedAt)} · ${reason} · ${scan.durationMs} ms` : '暂无',
+    '目录读取方式': !scan ? '暂无' : scan.inventory === 'batch' ? 'Windows 批量枚举' :
+      scan.inventory === 'fallback' ? '批量读取不可用，已回退' : '标准逐项核对',
     '上次核对结果': scan ? `已确认 ${scan.confirmed}，未确认 ${scan.failed}，跳过 ${scan.skipped}` : '暂无',
     '最近全库核对成功': time(engine?.lastSuccessfulScanAt),
     '累计索引确认': `${feature.changeCount} 次`,

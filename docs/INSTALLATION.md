@@ -16,10 +16,11 @@
 ├── manifest.json
 ├── styles.css
 └── native/
+    ├── inventory.ps1
     └── watch.ps1
 ```
 
-Vault Watch 通过 `native/watch.ps1` 接收 Windows 文件通知。缺少该文件时，原生监听无法启动。
+Vault Watch 通过 `native/watch.ps1` 接收 Windows 文件通知。缺少该文件时，原生监听无法启动。`native/inventory.ps1` 用于批量读取目录，缺失时回退到逐项读取。
 
 ## 从独立插件迁移
 

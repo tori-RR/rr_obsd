@@ -18,6 +18,7 @@
 | `src/modules/vault-watch/obsidian-adapter.js` | Guarded entry into Obsidian's adapter queue |
 | `src/modules/vault-watch/editor-refresh.js` | Guarded refresh of open Markdown views |
 | `native/watch.ps1` | .NET FileSystemWatcher, bounded event queue and native handle ownership |
+| `native/inventory.ps1`, `src/modules/vault-watch/inventory.js` | One-shot Windows directory inventory and strict stream validation |
 
 `src/` is the only maintained implementation. Earlier standalone plugins are recoverable from Git as described in [LEGACY-PLUGINS.md](LEGACY-PLUGINS.md). The JavaScript is bundled into `dist/rr_obsd/main.js`; Obsidian and Node built-ins remain external. The helper remains a separate file in the ZIP. No runtime package manager or downloaded native executable is required.
 
@@ -57,13 +58,15 @@ The bridge limits pending output to 1 MiB, checks liveness every five seconds an
 
 ## Index reconciliation
 
-Full walks read at most four directories together and settle the whole batch on error. A directory signature from this walk can only skip an already indexed, previously confirmed directory during a safety scan. Files still require separate checks. Every actual apply rechecks the full ancestor chain.
+Startup and safety scans run a hidden, disposable reader with four concurrent directory handles. It checks attributes and resolved paths on opened handles, skips reparse points and reads FILE_FULL_DIR_INFO pages including change time. A nonzero exit, 60 s timeout, output over 16 MiB, invalid path, duplicate or missing count trailer discards the batch. The standard JavaScript walk then starts from the root. Stop and disconnect cancel the child. Due events can run on the serialized queue while the reader is working.
+
+Startup reuses loaded entries with exact paths, matching types and valid timestamps. Files also require matching size and mtime, including Obsidian's millisecond rounding. Safety checks additionally require an unchanged previously confirmed signature. Standard walks check files separately. All updates retain ancestor checks and adapter queue guards. Startup falls back to full confirmation if the reader fails.
 
 After enumeration succeeds, the scan services expired debounce batches between sibling checks and every 16 entries during application. This runs inside the same serialized operation. Event batches cannot interrupt themselves. Events arriving at the end drain after the scan. Forced scans retain their own plan and counts, so they can confirm the same file again. Scan duration includes any interleaved event work.
 
 Paths retain their real filename case and are supplied separately in Obsidian's normalized form. The engine rejects absolute paths, traversal, Windows alternate streams, control characters and ambiguous trailing dots/spaces. It ignores dot-prefixed path components and excludes symlinks and junctions by checking ancestors with `lstat`.
 
-File events are debounced into one work queue. Each batch partitions one inventory by the outermost affected paths. Periodic checks inspect up to 16 sibling files after validating the parent chain. Any file requiring reconciliation gets a fresh full path check. Directory events include descendants because native notifications need not enumerate every child of a renamed directory. Startup, reconnect, overflow and manual requests force a complete reconciliation. A directory changing during enumeration can request a bounded retry.
+File events are debounced into one work queue. Each batch partitions one inventory by the outermost affected paths. Standard periodic checks inspect up to 16 sibling files after validating the parent chain. Any file requiring reconciliation gets a fresh full path check. Directory events include descendants because native notifications need not enumerate every child of a renamed directory. Reconnect, overflow and manual requests force a complete reconciliation. A directory changing during enumeration can request a bounded retry.
 
 Event planning also checks up to 16 consecutive siblings together. It validates the shared parent chain first, settles outstanding reads on error and keeps the original event order. Actual adapter updates remain serialized, with a fresh full path check per entry.
 

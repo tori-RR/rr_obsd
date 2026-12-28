@@ -31,4 +31,9 @@ function createApplyPath(adapter, normalizePath, isAlive = () => true, onApplied
   };
 }
 
-module.exports = { createApplyPath };
+function indexedEntryMatches(entry, relative, info) {
+  return entry?.path === relative && (info.kind === 'directory' || !Array.isArray(entry.children)) &&
+    matchesIndex(entry, info);
+}
+
+module.exports = { createApplyPath, indexedEntryMatches };

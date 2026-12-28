@@ -5,7 +5,7 @@ const { Notice, normalizePath } = require('obsidian');
 const path = require('node:path');
 const { NativeBridge } = require('./native-bridge');
 const { Reconciler } = require('./reconciler');
-const { createApplyPath } = require('./obsidian-adapter');
+const { createApplyPath, indexedEntryMatches } = require('./obsidian-adapter');
 const { EditorRefresh } = require('./editor-refresh');
 const { DEFAULTS, LABELS, renderSettings } = require('./settings');
 const { stopTimers, startTimers } = require('./scheduler');
@@ -113,7 +113,10 @@ class VaultWatchModule {
     });
     this.editorRefresh = refresh;
     let engineStarted = false;
+    const bridge = new NativeBridge({ root, helperPath });
     const engine = new Reconciler({ root, debounceMs: this.settings.debounceMs,
+      inventory: bridge.inventory?.bind(bridge),
+      matchesLoaded: (name, info) => indexedEntryMatches(this.host.app.vault.getAbstractFileByPath?.(name), name, info),
       getLoadedPaths: () => this.host.app.vault.getAllLoadedFiles().map(file => file.path).filter(p => p && p !== '/'),
       applyPath: createApplyPath(adapter, normalizePath, isCurrent, relative => { this.changeCount++; refresh.request(relative); },
         path => this.host.app.vault.getAbstractFileByPath?.(path)),
@@ -121,7 +124,6 @@ class VaultWatchModule {
         if (isCurrent()) this.setStatus(info.state, info.code || info.errorCode || '');
       }
     });
-    const bridge = new NativeBridge({ root, helperPath });
     this.reconciler = engine;
     this.bridge = bridge;
     this.setStatus('starting');

@@ -6,6 +6,6 @@
 - **悬浮新建笔记**　在当前笔记旁或指定文件夹中创建笔记。
 - **Vault Watch**　在 Windows 上监听 SMB / NAS 仓库的外部文件变化。
 
-支持 Obsidian 1.13.7 及以上版本。安装时请复制完整的 `rr_obsd` 目录，保留 `native/watch.ps1`。
+支持 Obsidian 1.13.7 及以上版本。安装时请复制完整的 `rr_obsd` 目录，保留 `native/` 下的两个脚本。
 
 [安装与升级](docs/INSTALLATION.md) · [使用指南](docs/USAGE.md) · [开发指南](docs/DEVELOPMENT.md) · [MIT 许可](LICENSE)

@@ -7,7 +7,7 @@ if (pkg.version !== manifest.version) throw new Error('Package and manifest vers
 const out = 'dist/rr_obsd';
 const files = [
   'manifest.json', 'versions.json', 'LICENSE', 'README.md', 'CHANGELOG.md',
-  'native/watch.ps1', 'docs/INSTALLATION.md', 'docs/USAGE.md', 'docs/VAULT-WATCH.md',
+  'native/watch.ps1', 'native/inventory.ps1', 'docs/INSTALLATION.md', 'docs/USAGE.md', 'docs/VAULT-WATCH.md',
   'docs/DEVELOPMENT.md', 'docs/ARCHITECTURE.md', 'docs/VALIDATION.md', 'docs/LEGACY-PLUGINS.md',
 ];
 

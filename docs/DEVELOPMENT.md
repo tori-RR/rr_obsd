@@ -30,6 +30,7 @@ npm run package
 | `src/settings.js` | 读取配置、迁移旧版设置和组织设置页 |
 | `src/modules/<功能>/` | 各模块的入口、默认设置、设置界面和实现 |
 | `native/watch.ps1` | Windows 文件监听辅助程序，随安装包分发 |
+| `native/inventory.ps1` | 启动及定时核对用的只读批量枚举，随安装包分发 |
 | `tests/` | 各模块测试、公共测试工具和集成测试 |
 | `scripts/` | 检查、构建、打包和手动启动的界面验收 |
 

@@ -21,7 +21,9 @@ assert.equal(pkg.version, manifest.version);
 assert.equal(lock.version, pkg.version);
 assert.equal(lock.packages[''].version, pkg.version);
 assert.equal(versions[pkg.version], manifest.minAppVersion);
-const helper = await readFile('native/watch.ps1', 'utf8');
-assert.ok(Buffer.from(helper.replace(/\r?\n/g, '\r\n'), 'utf16le').toString('base64').length < 30000,
-  'The helper must fit EncodedCommand even after Windows line-ending conversion.');
+for (const name of ['watch', 'inventory']) {
+  const helper = await readFile(`native/${name}.ps1`, 'utf8');
+  assert.ok(Buffer.from(helper.replace(/\r?\n/g, '\r\n'), 'utf16le').toString('base64').length < 30000,
+    `${name} must fit EncodedCommand even after Windows line-ending conversion.`);
+}
 console.log(`Checked source syntax, release metadata and helper size for ${pkg.version}.`);

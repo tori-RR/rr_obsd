@@ -45,7 +45,7 @@ function depth(value) {
  * A failed complete enumeration never produces a partial reconciliation plan.
  */
 class Reconciler {
-  constructor({ root, applyPath, getLoadedPaths, fs = nativeFs, onStatus = () => {},
+  constructor({ root, applyPath, getLoadedPaths, inventory, matchesLoaded, fs = nativeFs, onStatus = () => {},
     debounceMs = 150, ignorePath = defaultIgnorePath } = {}) {
     if (typeof root !== 'string' || !root) throw new TypeError('A vault root is required.');
     if (typeof applyPath !== 'function' || typeof getLoadedPaths !== 'function') {
@@ -54,6 +54,8 @@ class Reconciler {
     this.root = path.resolve(root);
     this.applyPath = applyPath;
     this.getLoadedPaths = getLoadedPaths;
+    this.inventory = inventory;
+    this.matchesLoaded = matchesLoaded;
     this.fs = fs;
     this.onStatus = onStatus;
     this.ignorePath = ignorePath;
@@ -121,7 +123,7 @@ class Reconciler {
       this._timer = setTimeout(() => {
         this._timer = null;
         // A running scan drains due events between blocks, on the same queue.
-        if (this._scan?.started) return;
+        if (this._scan?.started) { this._wakeInventory?.(); return; }
         void this._drainPending().catch(() => {});
       }, this.debounceMs);
       this._timer.unref?.();
@@ -132,7 +134,9 @@ class Reconciler {
   /** Share queued scans; a running scan may have only one pending catch-up. */
   rescan(reason = 'manual') {
     if (!this.running || !this.online) return Promise.resolve(false);
-    const force = ['startup', 'reconnect', 'manual', 'overflow', 'retry'].includes(reason);
+    // Only a pure startup may reuse matching host metadata. A coalesced manual
+    // or recovery request must still pass every path through the adapter.
+    const force = ['reconnect', 'manual', 'overflow', 'retry'].includes(reason);
     if (this._scan) {
       if (!this._scan.started) {
         this._scan.force ||= force;
@@ -184,11 +188,35 @@ class Reconciler {
     else ticket.resolve(result);
   }
 
+  async _readInventory(epoch) {
+    const controller = this._inventoryController = new AbortController();
+    const result = Promise.resolve()
+      .then(() => this.inventory(controller.signal, name => this._normalize(name)))
+      .then(entries => entries ?? null, () => null);
+    try {
+      // The reader runs independently. Handle due events only on this queue.
+      while (this._active(epoch)) {
+        if (this._eventsDue()) await this._serveEvents(epoch);
+        if (!this._active(epoch)) break;
+        const wake = new Promise(resolve => { this._wakeInventory = () => resolve(undefined); });
+        const value = await Promise.race([result, wake]);
+        if (value !== undefined) return value;
+      }
+      return null;
+    } finally {
+      controller.abort();
+      this._inventoryController = this._wakeInventory = null;
+    }
+  }
+
   async _fullScan(epoch, reason, force = false) {
     const started = performance.now();
     this._status({ state: 'scanning', reason });
     const directories = new Map();
-    const snapshot = await this._snapshot(null, epoch, false, directories);
+    const batch = !force && this.inventory ? await this._readInventory(epoch) : null;
+    if (!this._active(epoch)) return false;
+    const snapshot = batch ? new Map(Array.from(batch, ([name, info]) => [name, info.kind]))
+      : await this._snapshot(null, epoch, false, directories);
     if (!snapshot || !this._active(epoch)) return false;
     // Recheck availability after the entire walk, before considering removals.
     await this._assertRoot();
@@ -202,9 +230,11 @@ class Reconciler {
     for (const observed of this._observed.keys()) {
       if (!snapshot.has(observed)) this._observed.delete(observed);
     }
-    await this._applySnapshot(snapshot, loaded, epoch, force, counts, directories);
+    const startup = reason === 'startup';
+    await this._applySnapshot(snapshot, loaded, epoch, force || (startup && !batch), counts, directories, batch, startup);
     if (!this._active(epoch)) return false;
-    this.lastScan = { ...counts, reason, finishedAt: Date.now(), durationMs: Math.round(performance.now() - started) };
+    this.lastScan = { ...counts, reason, inventory: batch ? 'batch' : !force && this.inventory ? 'fallback' : 'standard',
+      finishedAt: Date.now(), durationMs: Math.round(performance.now() - started) };
     if (!counts.failed && !this._failed.size) this.lastSuccessfulScanAt = this.lastScan.finishedAt;
     return this._result(reason);
   }
@@ -220,6 +250,8 @@ class Reconciler {
 
   _invalidate() {
     this._epoch += 1;
+    this._inventoryController?.abort();
+    this._wakeInventory?.();
     this._pending.clear();
     this._clearTimer();
     clearTimeout(this._retryTimer);
@@ -460,11 +492,26 @@ class Reconciler {
     await this._reconcileEvents(paths, epoch, true);
   }
 
-  async _applySnapshot(snapshot, loaded, epoch, force, counts, directories) {
+  _batchStable(batch, loaded, startup) {
+    const stable = new Set();
+    for (const [name, info] of batch) {
+      if (!info.signature || !loaded.has(name) || this._failed.has(name)) continue;
+      if (!startup && this._observed.get(name) !== info.signature) continue;
+      try {
+        if (!this.matchesLoaded?.(name, info)) continue;
+      } catch { continue; } // A host lookup failure cannot certify a skip.
+      stable.add(name);
+      this._remember(name, info);
+    }
+    return stable;
+  }
+
+  async _applySnapshot(snapshot, loaded, epoch, force, counts, directories, batch, startup) {
     // Remove children before missing parents; create parents before children.
     const missing = [...loaded].filter((relative) => !snapshot.has(relative))
       .sort((a, b) => depth(b) - depth(a) || a.localeCompare(b));
-    const stable = force ? null : await this._unchanged(snapshot, loaded, epoch, directories);
+    const stable = force ? null : batch ? this._batchStable(batch, loaded, startup)
+      : await this._unchanged(snapshot, loaded, epoch, directories);
     if (!this._active(epoch)) return;
     counts.skipped += stable?.size || 0;
     const present = [...snapshot.keys()].filter(name => !stable?.has(name)).sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
@@ -490,7 +537,7 @@ class Reconciler {
       if (!this._active(epoch)) return;
       if (info.kind === 'missing') await this._assertRoot();
       if (!this._active(epoch)) return;
-      if (!force && loaded.has(relative) && info.signature !== null &&
+      if (!force && !batch && loaded.has(relative) && info.signature !== null &&
         info.signature !== undefined && this._observed.get(relative) === info.signature) {
         counts.skipped++;
         continue;

@@ -3,6 +3,7 @@ const { EventEmitter } = require('node:events');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { readInventory } = require('./inventory');
 
 // This protocol carries relative paths and status only, never note contents.
 class NativeBridge extends EventEmitter {
@@ -24,6 +25,10 @@ class NativeBridge extends EventEmitter {
     this.stopped = false;
     const generation = ++this.generation;
     await this.readAndLaunch(generation, true);
+  }
+
+  inventory(signal, normalize) {
+    return readInventory(this.root, path.join(path.dirname(this.helperPath), 'inventory.ps1'), signal, normalize);
   }
 
   async readAndLaunch(generation, throwOnInvalid = false) {
